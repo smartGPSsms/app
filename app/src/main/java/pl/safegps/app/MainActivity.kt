@@ -19,6 +19,7 @@ import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : Activity() {
+    private lateinit var updater: AppUpdater
     private lateinit var store: PairStore
     private lateinit var root: LinearLayout
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key?.startsWith("p_") == true) root.post { if (!isFinishing && !isDestroyed) render() } }
@@ -28,9 +29,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = PairStore(this); Platform.channel(this)
+        updater = AppUpdater(this)
         render()
+        updater.check()
     }
-    override fun onResume() { super.onResume(); store.prefs.registerOnSharedPreferenceChangeListener(listener); render() }
+    override fun onResume() { super.onResume(); store.prefs.registerOnSharedPreferenceChangeListener(listener); render(); updater.onResume() }
     override fun onPause() { store.prefs.unregisterOnSharedPreferenceChangeListener(listener); super.onPause() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun text(value: String, size: Float = 16f) = TextView(this).apply { text = value; textSize = size; setPadding(0, dp(7), 0, dp(7)); root.addView(this) }
@@ -48,7 +51,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 35) scroll.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()); v.setPadding(b.left,b.top,b.right,b.bottom); insets
         }
-        text("SafeGPS 0.2", 30f)
+        text("SafeGPS ${updater.version}", 30f)
+        updater.bind(root)
         text("Jednostronne udostępnianie położenia na żądanie. Połączenie działa przez SMS. Brak serwera.")
         val now = PairProtocol.now()
         val pairs = store.all()
@@ -168,3 +172,4 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); render() }
 }
+
