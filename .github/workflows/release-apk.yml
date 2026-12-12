@@ -27,7 +27,9 @@ jobs:
           version=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' app/build.gradle.kts)
           test -n "$version"
           test "$GITHUB_REF_NAME" = "v$version"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Android SDK and release build
         shell: bash
         run: |
@@ -82,4 +84,5 @@ jobs:
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" dist/smartGPSsms.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "smartGPSsms $GITHUB_REF_NAME" --generate-notes --latest
+
 
