@@ -63,3 +63,12 @@ Test na dwóch urządzeniach (Redmi 8 i drugi telefon):
 - sprawdź Dual SIM i brak domyślnej karty SMS.
 
 Dokumentacja: https://developer.android.com/develop/sensors-and-location/location/background oraz https://github.com/journeyapps/zxing-android-embedded
+
+
+## Instalacja z zaproszenia QR
+
+- Nowy QR zawiera adres https://smartgpssms.github.io/app/ i jednorazowe zaproszenie w fragmencie URL. Strona nie wysyła zaproszenia do serwera.
+- Telefon B skanuje QR zwykłym aparatem, pobiera oficjalny APK z GitHub Releases (jeśli potrzebny), zatwierdza instalację i wraca do tej samej karty przeglądarki. Przycisk Otwórz zaproszenie przekazuje dane do pakietu pl.safegps.app w Chrome.
+- Alternatywnie można zeskanować ten sam QR w aplikacji; obsługiwane są też starsze kody. Zgoda na udostępnianie i wymagane powiadomienia pozostają obowiązkowe.
+- Zaproszenie wygasa po 15 minutach. Nie udostępniaj adresu publicznie. Jeśli wygasło, wygeneruj nowe.
+- Jednorazowo w GitHub Settings → Pages ustaw Deploy from a branch, main, /docs. Nie jest potrzebny Cloudflare ani backend. Wymagana jest wersja APK z obsługą zaproszeń URL.

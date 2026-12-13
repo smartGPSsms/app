@@ -7,6 +7,8 @@ import javax.crypto.spec.SecretKeySpec
 
 object PairProtocol {
     const val INVITE_TTL = 900L
+    const val INVITE_PAGE = "https://smartgpssms.github.io/app/"
+    private const val APP_LINK = "safegps://pair/open?token="
     const val MESSAGE_TTL = 300L
     data class Invite(val id: String, val key: String, val number: String, val expires: Long, val modelAck: Boolean = false) {
         fun encode() = "${if (modelAck) "SG3PAIR" else "SG2PAIR"}|$id|$key|$number|$expires"
@@ -33,6 +35,25 @@ object PairProtocol {
         if (!hex(a[1], 24) || !hex(a[2], 64) || !validNumber(a[3]) || expiry !in now..(now + INVITE_TTL + 60)) return null
         return Invite(a[1], a[2], a[3], expiry, a[0] == "SG3PAIR")
     }
+    // The URL fragment is not transmitted to the web server.
+    fun inviteUrl(invite: Invite): String =
+        INVITE_PAGE + "#invite=" + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(invite.encode().toByteArray(Charsets.UTF_8))
+
+    fun parseInviteInput(raw: String, now: Long): Invite? {
+        val token = when {
+            raw.startsWith(INVITE_PAGE + "#invite=") -> raw.removePrefix(INVITE_PAGE + "#invite=")
+            raw.startsWith(APP_LINK) -> raw.removePrefix(APP_LINK)
+            else -> return parseInvite(raw, now)
+        }
+        if (!Regex("^[A-Za-z0-9_-]{1,270}$").matches(token)) return null
+        return try {
+            val bytes = java.util.Base64.getUrlDecoder().decode(token)
+            if (java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) != token) return null
+            parseInvite(String(bytes, Charsets.UTF_8), now)
+        } catch (_: IllegalArgumentException) { null }
+    }
+
     // Optional authenticated model label. Legacy invitations keep the original "-" ACK.
     fun modelPayload(model: String): String {
         val clean = model.replace(Regex("[^A-Za-z0-9 ._-]"), " ").trim()

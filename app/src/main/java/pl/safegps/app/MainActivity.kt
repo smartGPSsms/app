@@ -34,8 +34,40 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = PairStore(this); Platform.channel(this)
         updater = AppUpdater(this)
+        val restored = savedInstanceState?.getString("pending_invite")
+        if (restored != null) {
+            inviteToAccept = PairProtocol.parseInviteInput(restored, PairProtocol.now())?.takeIf {
+                !store.revoked(it.id) && store.get(it.id) == null
+            }
+        }
+        if (savedInstanceState == null) readIncomingInvite(intent)
         render()
         updater.check()
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        inviteToAccept?.let { outState.putString("pending_invite", it.encode()) }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIncomingInvite(intent)
+        render()
+    }
+    private fun readIncomingInvite(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val raw = incoming.dataString ?: return
+        // Do not keep the incoming capability in the activity's Intent.
+        setIntent(Intent(this, MainActivity::class.java))
+        receiveInvite(raw)
+    }
+    private fun receiveInvite(raw: String) {
+        val inv = PairProtocol.parseInviteInput(raw, PairProtocol.now())
+        if (inv == null || store.revoked(inv.id) || store.get(inv.id) != null) {
+            toast("Zaproszenie nieprawidłowe, wykorzystane lub wygasłe.")
+            return
+        }
+        inviteToAccept = inv
     }
     override fun onResume() { super.onResume(); store.prefs.registerOnSharedPreferenceChangeListener(listener); render(); updater.onResume() }
     override fun onPause() { store.prefs.unregisterOnSharedPreferenceChangeListener(listener); super.onPause() }
@@ -184,11 +216,11 @@ class MainActivity : Activity() {
         text(if (now <= p.expires) "Oczekuje na potwierdzenie SMS z telefonu B" else "Zaproszenie wygasło", 14f)
         if (now <= p.expires) button(if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") { showingInvite = if (showingInvite == p.id) null else p.id; render() }
         if (showingInvite == p.id && now <= p.expires) {
-            val code = PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires, p.modelAck).encode()
+            val code = PairProtocol.inviteUrl(PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires, p.modelAck))
             try {
                 val bmp = BarcodeEncoder().encodeBitmap(code, BarcodeFormat.QR_CODE, 600, 600)
                 root.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(270)); contentDescription = "Jednorazowy kod QR zaproszenia" })
-                text("Pokaż tylko osobie, którą zapraszasz. Ważność: do ${DateFormat.getTimeInstance().format(Date(p.expires * 1000))}.", 14f)
+                text("Skanuj zwykłym aparatem lub w SafeGPS. Jeśli aplikacji nie ma, strona umożliwi instalację. Pokaż tylko zaproszonej osobie. Ważność: do ${DateFormat.getTimeInstance().format(Date(p.expires * 1000))}.", 14f)
             } catch (_: Exception) { text("Nie udało się wygenerować kodu QR.") }
         }
         button("Anuluj zaproszenie") { store.remove(p.id); showingInvite = null; render() }
@@ -285,9 +317,7 @@ class MainActivity : Activity() {
         val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result == null) { super.onActivityResult(requestCode, resultCode, data); return }
         val raw = result.contents ?: return
-        val inv = PairProtocol.parseInvite(raw, PairProtocol.now())
-        if (inv == null || store.revoked(inv.id) || store.get(inv.id) != null) { toast("Kod nieprawidłowy, wykorzystany lub wygasły."); return }
-        inviteToAccept = inv; render()
+        receiveInvite(raw); render()
     }
     private fun accept(inv: PairProtocol.Invite) {
         if (PairProtocol.parseInvite(inv.encode(), PairProtocol.now()) == null || store.revoked(inv.id) || store.get(inv.id) != null) { inviteToAccept = null; toast("Zaproszenie wygasło lub zostało wykorzystane."); render(); return }
