@@ -49,9 +49,24 @@ object Platform {
                 if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java).createForSubscriptionId(sub) else SmsManager.getSmsManagerForSubscriptionId(sub)
             } else SmsManager.getDefault()
             val parts = manager.divideMessage(message)
-            if (parts.size == 1) manager.sendTextMessage(to, null, parts[0], null, null)
-            else manager.sendMultipartTextMessage(to, null, parts, null, null)
+            val kind = message.split(' ', limit = 3).getOrNull(1)?.takeIf { it in setOf("ACK", "GPS", "LOC", "LOH", "ERR", "STOP") } ?: "SMS"
+            val token = java.util.UUID.randomUUID().toString()
+            val sent = ArrayList<PendingIntent>()
+            for (i in parts.indices) {
+                val callback = Intent(c, SmsSendResultReceiver::class.java).apply {
+                    action = SmsSendResultReceiver.ACTION
+                    data = android.net.Uri.parse("safegps-status://sent/$token/$i")
+                    putExtra("kind", kind); putExtra("part", i + 1); putExtra("total", parts.size)
+                }
+                sent.add(PendingIntent.getBroadcast(c, 0, callback,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT))
+            }
+            if (parts.size == 1) manager.sendTextMessage(to, null, parts[0], sent[0], null)
+            else manager.sendMultipartTextMessage(to, null, parts, sent, null)
             true // accepted by API, NOT carrier delivery confirmation
-        } catch (_: Exception) { false }
+        } catch (e: Exception) {
+            PairStore(c).diagnostic("TX: wyjątek API SMS (" + e.javaClass.simpleName + ")")
+            false
+        }
     }
 }

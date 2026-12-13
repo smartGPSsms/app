@@ -88,3 +88,6 @@ Pomiar trwa maksymalnie 35 s podczas aktywnego zadania Androida. Dokładność d
 
 ## Diagnostyka systemu
 Menu ☰ → Diagnostyka systemu: gotowość SMS, lokalizacji, powiadomień, ograniczenia Androida, stan ostatniego pomiaru, do 10 zakończeń procesu (Android 11+) i istniejące logi SMS/GPS. Jeden przycisk kopiuje cały raport. Trwały znacznik pomiaru wykrywa niezamknięty pomiar po restarcie procesu; nie wznawia pomiarów i nie przechowuje pozycji. Odczyt nie zmienia ustawień urządzenia. Brak wykrytych problemów nie gwarantuje dostarczenia SMS ani działania w tle. Raport nie zawiera numerów, kluczy ani współrzędnych.
+
+## Potwierdzenie wysyłki SMS
+Android przekazuje do prywatnego odbiornika wynik wysyłki każdej części SMS. Wynik widoczny w diagnostyce odróżnia przyjęcie przez API od potwierdzenia wysłania lub błędu modemu. Nie jest potwierdzeniem dostarczenia do odbiorcy. Nie są zapisywane treści, numery ani klucze; nie ma automatycznego ponawiania.

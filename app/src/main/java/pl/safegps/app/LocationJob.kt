@@ -135,7 +135,15 @@ class LocationJob : JobService() {
     }
     override fun onStopJob(params: JobParameters): Boolean {
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
-        PairStore(this).diagnostic("GPS: Android przerwał zadanie (kod $reason)")
+        val label = when (reason) {
+            13 -> "zatrzymanie sklasyfikowane jako działanie użytkownika"
+            3 -> "limit czasu zadania"
+            4 -> "stan urządzenia"
+            10 -> "limit pracy zadań"
+            11 -> "ograniczenie pracy w tle"
+            else -> "inna lub nieznana przyczyna"
+        }
+        PairStore(this).diagnostic("GPS: Android przerwał zadanie (kod $reason, $label)")
         MeasurementDiagnostics.end(this, "SYSTEM_STOP")
         // Respect OS/user cancellation; do not start a new measurement or try to keep the job alive.
         // On interruption, no location is released. The viewer can request again.

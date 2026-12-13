@@ -171,4 +171,10 @@ class SmsRegressionTest {
         assertTrue(store.locations(p.id).isEmpty())
         assertTrue(store.diagnostics().any { it.contains("nieprawidłowy podpis") })
     }
+    @Test fun smsSendResultDistinguishesSentFromFailure() {
+        assertTrue(SmsSendResultReceiver.describe(android.app.Activity.RESULT_OK).contains("nie dostarczenie"))
+        assertTrue(SmsSendResultReceiver.describe(android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE).contains("brak usługi"))
+        assertTrue(SmsSendResultReceiver.describe(android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF).contains("modem"))
+        assertTrue(SmsSendResultReceiver.describe(999).contains("999"))
+    }
 }
