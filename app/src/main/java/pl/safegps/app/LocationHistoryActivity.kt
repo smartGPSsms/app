@@ -84,7 +84,7 @@ class LocationHistoryActivity : Activity() {
                 menu.setOnMenuItemClickListener {
                     AlertDialog.Builder(this@LocationHistoryActivity).setTitle("Wyczyść historię")
                         .setMessage("Usunąć zapisane odczyty tego telefonu? Ostatnia pozycja pozostanie na głównym ekranie.")
-                        .setNegativeButton("Anuluj",null).setPositiveButton("Usuń") { _,_ -> store.clearLocations(id); refresh() }.show()
+                        .setNegativeButton("Anuluj",null).setPositiveButton("Usuń") { _,_ -> if (store.clearLocations(this@LocationHistoryActivity.id)) refresh() else Toast.makeText(this@LocationHistoryActivity, "Nie udało się wyczyścić historii", Toast.LENGTH_SHORT).show() }.show()
                     true
                 }
                 menu.show()
