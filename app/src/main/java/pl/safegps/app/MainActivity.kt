@@ -241,13 +241,15 @@ class MainActivity : Activity() {
         row.addView(overflow, LinearLayout.LayoutParams(dp(48), dp(48)))
         overflow.setOnClickListener {
             val popup = PopupMenu(this, overflow, android.view.Gravity.END)
-            if (now <= p.expires) popup.menu.add(0, 1, 0, "Ponów potwierdzenie parowania")
-            popup.menu.add(0, 2, 1, "Cofnij dostęp")
+            popup.menu.add(0, 3, 0, "Zmień nazwę")
+            if (now <= p.expires) popup.menu.add(0, 1, 1, "Ponów potwierdzenie parowania")
+            popup.menu.add(0, 2, 2, "Cofnij dostęp")
             popup.setOnMenuItemClickListener { item ->
                 // Re-read the current record so stale menu actions cannot affect a removed pair.
                 val current = store.get(p.id)?.takeIf { it.role == "SHARE" }
                 if (current != null) {
                     when (item.itemId) {
+                        3 -> renamePhone(current.id)
                         1 -> sendAck(current)
                         2 -> confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") {
                             store.get(current.id)?.takeIf { it.role == "SHARE" }?.let { revoke(it) }
@@ -346,7 +348,7 @@ class MainActivity : Activity() {
     }
 
     private fun renamePhone(id: String) {
-        val p = store.get(id)?.takeIf { it.role == "VIEW" } ?: return
+        val p = store.get(id)?.takeIf { it.role in setOf("VIEW", "SHARE") } ?: return
         val input = EditText(this).apply {
             setSingleLine(true); filters = arrayOf(android.text.InputFilter.LengthFilter(60))
             setText(p.name); selectAll()
@@ -356,7 +358,7 @@ class MainActivity : Activity() {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val name = input.text.toString().trim()
             if (name.isBlank()) { toast("Podaj nazwę."); return@setOnClickListener }
-            val current = store.get(id)?.takeIf { it.role == "VIEW" }
+            val current = store.get(id)?.takeIf { it.role == p.role }
             if (current == null || !store.save(current.copy(name = name))) { toast("Nie udało się zapisać nazwy."); return@setOnClickListener }
             dialog.dismiss(); render()
         } }
