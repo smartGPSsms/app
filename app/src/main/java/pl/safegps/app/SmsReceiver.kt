@@ -26,7 +26,10 @@ class SmsReceiver : BroadcastReceiver() {
         val store = PairStore(context); val p = store.get(packet.id) ?: return
         if (!PairProtocol.allows(p.role, packet.kind) || !PairProtocol.verify(packet, p.key)) return
         if (p.role == "PENDING") {
-            if (packet.kind == "ACK" && now <= p.expires && from != p.ownNumber) store.save(p.copy(role = "VIEW", number = from, expires = 0, event = "Zaakceptowano zaproszenie"))
+            if (packet.kind == "ACK" && now <= p.expires && from != p.ownNumber) {
+                val name = if (p.modelAck) PairProtocol.ackModel(packet.payload) ?: from else p.name
+                store.save(p.copy(role = "VIEW", number = from, name = name, expires = 0, event = "Zaakceptowano zaproszenie"))
+            }
             return
         }
         if (p.number != from) return

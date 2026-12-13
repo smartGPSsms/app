@@ -8,8 +8,8 @@ import javax.crypto.spec.SecretKeySpec
 object PairProtocol {
     const val INVITE_TTL = 900L
     const val MESSAGE_TTL = 300L
-    data class Invite(val id: String, val key: String, val number: String, val expires: Long) {
-        fun encode() = "SG2PAIR|$id|$key|$number|$expires"
+    data class Invite(val id: String, val key: String, val number: String, val expires: Long, val modelAck: Boolean = false) {
+        fun encode() = "${if (modelAck) "SG3PAIR" else "SG2PAIR"}|$id|$key|$number|$expires"
     }
     data class Packet(val kind: String, val id: String, val nonce: String, val time: Long, val payload: String, val signature: String) {
         fun unsigned() = "SG2 $kind $id $nonce $time $payload"
@@ -28,11 +28,21 @@ object PairProtocol {
     fun validNumber(n: String) = Regex("^\\+[1-9][0-9]{6,14}$").matches(n)
     fun parseInvite(s: String, now: Long): Invite? {
         if (s.length > 200) return null
-        val a = s.split('|'); if (a.size != 5 || a[0] != "SG2PAIR") return null
+        val a = s.split('|'); if (a.size != 5 || a[0] !in setOf("SG2PAIR", "SG3PAIR")) return null
         val expiry = a[4].toLongOrNull() ?: return null
         if (!hex(a[1], 24) || !hex(a[2], 64) || !validNumber(a[3]) || expiry !in now..(now + INVITE_TTL + 60)) return null
-        return Invite(a[1], a[2], a[3], expiry)
+        return Invite(a[1], a[2], a[3], expiry, a[0] == "SG3PAIR")
     }
+    // Optional authenticated model label. Legacy invitations keep the original "-" ACK.
+    fun modelPayload(model: String): String {
+        val clean = model.replace(Regex("[^A-Za-z0-9 ._-]"), " ").trim()
+            .replace(Regex(" +"), "_").take(60).trim('_')
+        return if (clean.isBlank()) "-" else "M_" + clean
+    }
+    fun ackModel(payload: String): String? =
+        if (Regex("^M_[A-Za-z0-9._-]{1,60}$").matches(payload))
+            payload.removePrefix("M_").replace('_', ' ').trim().takeIf { it.isNotBlank() }
+        else null
     private fun sign(s: String, key: String): String {
         val raw = key.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val mac = Mac.getInstance("HmacSHA256"); mac.init(SecretKeySpec(raw, "HmacSHA256"))
@@ -48,7 +58,8 @@ object PairProtocol {
         val t = a[4].toLongOrNull() ?: return null
         if (a[1] !in setOf("ACK", "GPS", "LOC", "ERR", "STOP") || !hex(a[2], 24) || !hex(a[3], 24) || !hex(a[6], 32) || t !in (now - MESSAGE_TTL)..(now + 60)) return null
         if (a[1] == "LOC" && fix(a[5]) == null) return null
-        if (a[1] != "LOC" && a[1] != "ERR" && a[5] != "-") return null
+        if (a[1] == "ACK" && a[5] != "-" && ackModel(a[5]) == null) return null
+        if (a[1] !in setOf("LOC", "ERR", "ACK") && a[5] != "-") return null
         if (a[1] == "ERR" && a[5] !in setOf("NO_FIX", "UNAVAILABLE", "BUSY")) return null
         return Packet(a[1], a[2], a[3], t, a[5], a[6])
     }

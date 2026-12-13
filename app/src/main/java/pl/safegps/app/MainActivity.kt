@@ -10,6 +10,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.telephony.PhoneNumberUtils
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import java.util.Locale
 import android.view.WindowManager
 import android.widget.*
 import com.google.zxing.BarcodeFormat
@@ -143,6 +147,7 @@ class MainActivity : Activity() {
         val pending = pairs.filter { it.role == "PENDING" }
         val sharers = pairs.filter { it.role == "SHARE" }
         button("+ Telefon") { openAddPhone() }
+        if (PairProtocol.validNumber(store.ownNumber)) button("Numer do parowania: ${store.ownNumber}") { manualNumber(false) }
         button("Moje telefony (${viewers.size}) ${if (showPhones) "▾" else "▸"}") { showPhones = !showPhones; render() }
         if (showPhones) {
             if (viewers.isEmpty()) card { text("Nie masz jeszcze sparowanych telefonów. Wybierz + Telefon, aby dodać pierwszy.") }
@@ -179,7 +184,7 @@ class MainActivity : Activity() {
         text(if (now <= p.expires) "Oczekuje na potwierdzenie SMS z telefonu B" else "Zaproszenie wygasło", 14f)
         if (now <= p.expires) button(if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") { showingInvite = if (showingInvite == p.id) null else p.id; render() }
         if (showingInvite == p.id && now <= p.expires) {
-            val code = PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires).encode()
+            val code = PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires, p.modelAck).encode()
             try {
                 val bmp = BarcodeEncoder().encodeBitmap(code, BarcodeFormat.QR_CODE, 600, 600)
                 root.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(270)); contentDescription = "Jednorazowy kod QR zaproszenia" })
@@ -189,22 +194,93 @@ class MainActivity : Activity() {
         button("Anuluj zaproszenie") { store.remove(p.id); showingInvite = null; render() }
     }
 
+    private fun normalizeOwnNumber(raw: String): String? {
+        val trimmed = raw.trim().replace(" ", "").replace("-", "")
+        if (PairProtocol.validNumber(trimmed)) return trimmed
+        val country = try {
+            val tm = getSystemService(TelephonyManager::class.java)
+            val sub = SubscriptionManager.getDefaultSmsSubscriptionId()
+            val sim = if (SubscriptionManager.isValidSubscriptionId(sub)) tm.createForSubscriptionId(sub) else tm
+            sim.simCountryIso.orEmpty().ifBlank { sim.networkCountryIso.orEmpty() }
+        } catch (_: Exception) { "" }
+        if (country.isBlank()) return null
+        return PhoneNumberUtils.formatNumberToE164(trimmed, country.uppercase(Locale.ROOT))
+            ?.takeIf { PairProtocol.validNumber(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun simNumber(): String? {
+        if (!Platform.has(this, Manifest.permission.READ_PHONE_NUMBERS)) return null
+        return try {
+            val sub = SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (!SubscriptionManager.isValidSubscriptionId(sub)) return null
+            val raw = if (Build.VERSION.SDK_INT >= 33)
+                getSystemService(SubscriptionManager::class.java).getPhoneNumber(sub)
+            else getSystemService(TelephonyManager::class.java).createForSubscriptionId(sub).line1Number
+            normalizeOwnNumber(raw.orEmpty())
+        } catch (_: Exception) { null }
+    }
+
     private fun newInvite() {
         if (!Platform.smsReady(this)) { toast("Najpierw nadaj uprawnienia SMS."); return }
-        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),0) }
-        val own = EditText(this).apply { hint = "Twój numer, np. +48500100200"; inputType = InputType.TYPE_CLASS_PHONE; setText(store.ownNumber); fields.addView(this) }
-        val name = EditText(this).apply { hint = "Nazwa telefonu B, np. Dziecko"; setSingleLine(true); filters = arrayOf(android.text.InputFilter.LengthFilter(60)); fields.addView(this) }
-        val dialog = AlertDialog.Builder(this).setTitle("Nowe zaproszenie A → B").setView(fields).setNegativeButton("Anuluj", null).setPositiveButton("Generuj QR", null).create()
-        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val number = own.text.toString().trim().replace(" ", "")
-            if (!PairProtocol.validNumber(number) || name.text.toString().isBlank()) { toast("Podaj swój numer z +48 i nazwę telefonu B."); return@setOnClickListener }
-            if (store.all().size >= 30) { toast("Limit 30 powiązań — usuń niepotrzebne."); return@setOnClickListener }
-            store.ownNumber = number
-            val p = PairStore.Pair(PairProtocol.randomHex(12), PairProtocol.randomHex(32), "PENDING", "", name.text.toString().trim(), expires = PairProtocol.now() + PairProtocol.INVITE_TTL, ownNumber = number)
-            if (!store.save(p)) { toast("Błąd zapisu"); return@setOnClickListener }
-            showingInvite = p.id; dialog.dismiss(); render()
-        } }; dialog.show()
+        if (store.all().size >= 30) { toast("Limit 30 powiązań — usuń niepotrzebne."); return }
+        val number = simNumber() ?: store.ownNumber.takeIf { PairProtocol.validNumber(it) }
+        if (number != null) { generateInvite(number); return }
+        if (Platform.has(this, Manifest.permission.READ_PHONE_NUMBERS)) { manualNumber(); return }
+        AlertDialog.Builder(this).setTitle("Twój numer telefonu")
+            .setMessage("SafeGPS może odczytać numer domyślnej karty SMS za Twoją zgodą. Numer jest potrzebny, aby drugi telefon mógł wysłać potwierdzenie parowania. Możesz też podać go ręcznie.")
+            .setPositiveButton("Odczytaj automatycznie") { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.READ_PHONE_NUMBERS), 15)
+            }
+            .setNeutralButton("Wpisz ręcznie") { _, _ -> manualNumber() }
+            .setNegativeButton("Anuluj", null).show()
     }
+
+    private fun manualNumber(create: Boolean = true) {
+        val input = EditText(this).apply {
+            hint = "np. +48500100200"
+            inputType = InputType.TYPE_CLASS_PHONE
+            setText(store.ownNumber)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Numer karty używanej do SMS")
+            .setMessage("Nie udało się odczytać numeru. Podaj go tylko raz. Przy dwóch kartach SIM wybierz numer domyślny do wysyłania SMS.")
+            .setView(input).setNegativeButton("Anuluj", null).setPositiveButton(if (create) "Zapisz i generuj QR" else "Zapisz", null).create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val number = normalizeOwnNumber(input.text.toString())
+            if (number == null) { toast("Podaj poprawny numer, najlepiej z prefiksem kraju."); return@setOnClickListener }
+            dialog.dismiss(); if (create) generateInvite(number) else { store.ownNumber = number; render() }
+        } }
+        dialog.show()
+    }
+
+    private fun generateInvite(number: String) {
+        if (!Platform.smsReady(this) || !PairProtocol.validNumber(number)) return
+        if (store.all().size >= 30) { toast("Limit 30 powiązań — usuń niepotrzebne."); return }
+        store.ownNumber = number
+        val p = PairStore.Pair(PairProtocol.randomHex(12), PairProtocol.randomHex(32), "PENDING", "", "Nowy telefon",
+            expires = PairProtocol.now() + PairProtocol.INVITE_TTL, ownNumber = number, modelAck = true)
+        if (!store.save(p)) { toast("Błąd zapisu"); return }
+        showPhones = true; showingInvite = p.id; render()
+    }
+
+    private fun renamePhone(id: String) {
+        val p = store.get(id)?.takeIf { it.role == "VIEW" } ?: return
+        val input = EditText(this).apply {
+            setSingleLine(true); filters = arrayOf(android.text.InputFilter.LengthFilter(60))
+            setText(p.name); selectAll()
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Zmień nazwę telefonu").setView(input)
+            .setNegativeButton("Anuluj", null).setPositiveButton("Zapisz", null).create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = input.text.toString().trim()
+            if (name.isBlank()) { toast("Podaj nazwę."); return@setOnClickListener }
+            val current = store.get(id)?.takeIf { it.role == "VIEW" }
+            if (current == null || !store.save(current.copy(name = name))) { toast("Nie udało się zapisać nazwy."); return@setOnClickListener }
+            dialog.dismiss(); render()
+        } }
+        dialog.show()
+    }
+
     @Deprecated("Scanner integration uses activity result") override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result == null) { super.onActivityResult(requestCode, resultCode, data); return }
@@ -217,13 +293,17 @@ class MainActivity : Activity() {
         if (PairProtocol.parseInvite(inv.encode(), PairProtocol.now()) == null || store.revoked(inv.id) || store.get(inv.id) != null) { inviteToAccept = null; toast("Zaproszenie wygasło lub zostało wykorzystane."); render(); return }
         if (!Platform.smsReady(this) || !Platform.locationReady(this) || !Platform.noticeReady(this)) { toast("Nadaj uprawnienia SMS, dokładnej lokalizacji w tle i powiadomień. Następnie zaakceptuj ponownie."); return }
         if (store.all().size >= 30) { toast("Limit powiązań."); return }
-        val p = PairStore.Pair(inv.id, inv.key, "SHARE", inv.number, "Opiekun", expires = inv.expires, event = "Zaakceptowano udostępnianie")
+        val p = PairStore.Pair(inv.id, inv.key, "SHARE", inv.number, "Opiekun", expires = inv.expires, event = "Zaakceptowano udostępnianie", modelAck = inv.modelAck)
         if (!store.save(p)) { toast("Błąd zapisu zgody"); return }
         inviteToAccept = null; sendAck(p); render()
     }
     private fun sendAck(p: PairStore.Pair) {
         if (p.role != "SHARE" || PairProtocol.now() > p.expires) { toast("Czas zaproszenia upłynął. W razie braku pary wygeneruj nowe QR."); return }
-        val ack = PairProtocol.packet("ACK", p.id, PairProtocol.randomHex(12), PairProtocol.now(), "-", p.key)
+        val model = Build.MODEL.orEmpty().ifBlank { "Telefon" }
+        val maker = Build.MANUFACTURER.orEmpty()
+        val label = if (maker.isBlank() || model.startsWith(maker, ignoreCase = true)) model else "$maker $model"
+        val payload = if (p.modelAck) PairProtocol.modelPayload(label) else "-"
+        val ack = PairProtocol.packet("ACK", p.id, PairProtocol.randomHex(12), PairProtocol.now(), payload, p.key)
         toast(if (Platform.send(this, p.number, -1, ack.encode())) "Potwierdzenie przekazane do wysłania SMS. Sprawdź telefon A." else "Nie udało się wysłać potwierdzenia. Spróbuj ponownie.")
     }
     private fun renderViewer(p: PairStore.Pair, now: Long) {
@@ -246,6 +326,7 @@ class MainActivity : Activity() {
         if (expanded) {
             text(p.event, 14f)
             if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
+            button("Zmień nazwę telefonu") { renamePhone(p.id) }
             button("Usuń powiązanie") { confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Telefon B otrzyma podpisane powiadomienie SMS o zakończeniu pary.", "Usuń") { revoke(p) } }
         }
     }
@@ -267,6 +348,8 @@ class MainActivity : Activity() {
         toast(if (ok) "Dostęp cofnięty lokalnie; SMS przekazany do wysłania." else "Dostęp cofnięty lokalnie; druga strona może nie otrzymać informacji.")
         render()
     }
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); render() }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); render()
+        if (requestCode == 15) { val number = simNumber(); if (number != null) generateInvite(number) else manualNumber() }
+    }
 }
 
