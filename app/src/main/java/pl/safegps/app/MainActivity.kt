@@ -39,70 +39,156 @@ class MainActivity : Activity() {
     private fun text(value: String, size: Float = 16f) = TextView(this).apply { text = value; textSize = size; setPadding(0, dp(7), 0, dp(7)); root.addView(this) }
     private fun button(label: String, action: () -> Unit) { root.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { action() } }) }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-    private fun yes(v: Boolean) = if (v) "OK" else "BRAK"
     private fun appSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     private fun confirm(title: String, msg: String, label: String, action: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(msg).setNegativeButton("Anuluj", null).setPositiveButton(label) { _, _ -> action() }.show()
     }
+    private var showPhones = true
+    private val expandedPhones = mutableSetOf<String>()
+
+    private fun card(content: () -> Unit) {
+        val parent = root
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), android.graphics.Color.rgb(222, 230, 226))
+            }
+        }
+        parent.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        root = panel
+        try { content() } finally { root = parent }
+    }
+
+    private fun heading(value: String, size: Float = 20f) {
+        text(value, size).setTypeface(null, android.graphics.Typeface.BOLD)
+    }
+
+    private fun openAddPhone() {
+        AlertDialog.Builder(this).setTitle("Dodaj telefon")
+            .setItems(arrayOf("Wygeneruj QR — chcę sprawdzać położenie", "Skanuj QR — chcę udostępnić swoje położenie")) { _, which ->
+                if (which == 0) { showPhones = true; newInvite() } else scanInvite()
+            }.setNegativeButton("Anuluj", null).show()
+    }
+
+    private fun scanInvite() {
+        IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Zeskanuj zaproszenie SafeGPS").setBeepEnabled(false)
+            .setOrientationLocked(false).initiateScan()
+    }
+
+    private fun requestMissing(permissions: Array<String>, code: Int, includeGranted: Boolean = false) {
+        val missing = permissions.filterNot { Platform.has(this, it) }
+        if (missing.isEmpty()) return
+        val history = getPreferences(MODE_PRIVATE)
+        if (missing.any { history.getBoolean("asked_$it", false) && !shouldShowRequestPermissionRationale(it) }) {
+            appSettings()
+            return
+        }
+        history.edit().apply { missing.forEach { putBoolean("asked_$it", true) } }.apply()
+        requestPermissions(if (includeGranted) permissions else missing.toTypedArray(), code)
+    }
+
+    private fun renderMissingPermissions(needsSharing: Boolean) {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (!Platform.smsReady(this)) {
+            actions.add("Zezwól na SMS" to { requestMissing(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS), 11) })
+        }
+        if (needsSharing) {
+            if (!Platform.has(this, Manifest.permission.ACCESS_FINE_LOCATION)) {
+                actions.add("Zezwól na dokładną lokalizację" to { requestMissing(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 12, true) })
+            } else if (Build.VERSION.SDK_INT >= 29 && !Platform.has(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                actions.add("Zezwól na lokalizację w tle" to {
+                    if (Build.VERSION.SDK_INT == 29) requestMissing(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 13)
+                    else { toast("Uprawnienia → Lokalizacja → Zezwalaj zawsze."); appSettings() }
+                })
+            }
+            if (!Platform.locationOn(this)) {
+                actions.add("Włącz lokalizację telefonu" to { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) })
+            }
+            if (!Platform.noticeReady(this)) {
+                actions.add("Włącz powiadomienia o lokalizacji" to {
+                    if (Build.VERSION.SDK_INT >= 33 && !Platform.has(this, Manifest.permission.POST_NOTIFICATIONS)) {
+                        requestMissing(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 14)
+                    } else {
+                        val manager = Platform.channel(this)
+                        val intent = if (!manager.areNotificationsEnabled()) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, Platform.CHANNEL)
+                        startActivity(intent)
+                    }
+                })
+            }
+        }
+        if (actions.isNotEmpty()) card {
+            heading("Wymagana konfiguracja", 18f)
+            text("Włącz tylko brakujące uprawnienia lub funkcje.", 14f)
+            actions.forEach { (label, action) -> button(label, action) }
+        }
+    }
+
     private fun render() {
-        val scroll = ScrollView(this)
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(24)) }
+        val scroll = ScrollView(this).apply { setBackgroundColor(android.graphics.Color.rgb(245, 247, 246)); isFillViewport = true }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)) }
         scroll.addView(root); setContentView(scroll)
         if (Build.VERSION.SDK_INT >= 35) scroll.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()); v.setPadding(b.left,b.top,b.right,b.bottom); insets
         }
-        text("SafeGPS ${updater.version}", 30f)
-        updater.bind(root)
-        text("Jednostronne udostępnianie położenia na żądanie. Połączenie działa przez SMS. Brak serwera.")
+        heading("SafeGPS", 30f)
+        text("Wersja ${updater.version} · połączenie SMS", 13f)
         val now = PairProtocol.now()
         val pairs = store.all()
-        text("Sprawdzam lokalizację", 22f)
-        val viewers = pairs.filter { it.role == "VIEW" }
-        if (viewers.isEmpty()) text("Nie masz jeszcze sparowanych telefonów.")
-        for (p in viewers) renderViewer(p, now)
-        for (p in pairs.filter { it.role == "PENDING" }) {
-            text("Zaproszenie: ${p.name}\n${if (now <= p.expires) "Oczekuje na potwierdzenie SMS z telefonu B" else "Wygasło"}")
-            if (now <= p.expires) button(if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") { showingInvite = if (showingInvite == p.id) null else p.id; render() }
-            if (showingInvite == p.id && now <= p.expires) {
-                val code = PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires).encode()
-                try {
-                    val bmp = BarcodeEncoder().encodeBitmap(code, BarcodeFormat.QR_CODE, 600, 600)
-                    root.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(270)); contentDescription = "Jednorazowy kod QR zaproszenia" })
-                    text("Pokaż tylko osobie, którą zapraszasz. Ważność: do ${DateFormat.getTimeInstance().format(Date(p.expires * 1000))}.", 14f)
-                } catch (_: Exception) { text("Nie udało się wygenerować kodu QR.") }
-            }
-            button("Anuluj zaproszenie") { store.remove(p.id); showingInvite = null; render() }
-        }
-        button("+ Dodaj telefon — wygeneruj QR") { newInvite() }
-        text("Udostępniam lokalizację", 22f)
+        val viewers = pairs.filter { it.role == "VIEW" }.sortedBy { it.name.lowercase() }
+        val pending = pairs.filter { it.role == "PENDING" }
         val sharers = pairs.filter { it.role == "SHARE" }
-        if (sharers.isEmpty()) text("Nikt nie ma dostępu do Twojej lokalizacji przez SafeGPS.")
-        for (p in sharers) {
-            text("${p.name}\n${p.number}\nDostęp: aktywny\n${p.event}")
-            button("Ponów potwierdzenie parowania") { sendAck(p) }
-            button("Cofnij dostęp: ${p.name}") { confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") { revoke(p) } }
+        button("+ Telefon") { openAddPhone() }
+        button("Moje telefony (${viewers.size}) ${if (showPhones) "▾" else "▸"}") { showPhones = !showPhones; render() }
+        if (showPhones) {
+            if (viewers.isEmpty()) card { text("Nie masz jeszcze sparowanych telefonów. Wybierz + Telefon, aby dodać pierwszy.") }
+            for (p in viewers) card { renderViewer(p, now) }
+            if (pending.isNotEmpty()) heading("Zaproszenia (${pending.size})", 18f)
+            for (p in pending) card { renderPending(p, now) }
         }
-        button("Skanuj QR opiekuna") { IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("Zeskanuj zaproszenie SafeGPS").setBeepEnabled(false).setOrientationLocked(false).initiateScan() }
-        inviteToAccept?.let { inv ->
-            text("Zaproszenie od ${inv.number}", 20f)
+        // Sharing is always visible when active, even if the viewer list is collapsed.
+        if (sharers.isNotEmpty()) {
+            heading("Udostępniam lokalizację (${sharers.size})")
+            for (p in sharers) card {
+                heading(p.name, 18f)
+                text("${p.number}\nDostęp: aktywny\n${p.event}", 14f)
+                if (now <= p.expires) button("Ponów potwierdzenie parowania") { sendAck(p) }
+                button("Cofnij dostęp") { confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") { revoke(p) } }
+            }
+        } else {
+            text("Nie udostępniasz nikomu swojej lokalizacji.", 14f)
+        }
+        renderMissingPermissions(sharers.isNotEmpty() || inviteToAccept != null)
+        inviteToAccept?.let { inv -> card {
+            heading("Zaproszenie od ${inv.number}")
             text("Po zaakceptowaniu ten numer będzie mógł poprosić o Twoje położenie bez każdorazowego potwierdzenia. Możesz cofnąć zgodę w każdej chwili. SMS-y pozostają w Wiadomościach, a telefon informuje o pobieraniu pozycji.")
             button("Akceptuję udostępnianie") { accept(inv) }
             button("Odrzuć zaproszenie") { inviteToAccept = null; render() }
-        }
-        text("Uprawnienia i diagnostyka", 22f)
-        text("SMS: ${yes(Platform.smsReady(this))}\nLokalizacja dokładna i w tle: ${yes(Platform.locationReady(this))}\nGPS włączony: ${yes(Platform.locationOn(this))}\nPowiadomienia: ${yes(Platform.noticeReady(this))}")
-        button("1. Nadaj uprawnienia SMS (A i B)") { requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS), 11) }
-        button("2. Lokalizacja dokładna (B)") { requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 12) }
-        if (Build.VERSION.SDK_INT >= 29) button("3. Lokalizacja w tle — zawsze (B)") {
-            if (!Platform.has(this, Manifest.permission.ACCESS_FINE_LOCATION)) toast("Najpierw nadaj dokładną lokalizację.")
-            else if (Build.VERSION.SDK_INT == 29) requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 13)
-            else { toast("Uprawnienia → Lokalizacja → Zezwalaj zawsze."); appSettings() }
-        }
-        if (Build.VERSION.SDK_INT >= 33) button("4. Zezwól na powiadomienia (B)") { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 14) }
-        button("Ustawienia systemowe aplikacji") { appSettings() }
-        button("Odśwież") { render() }
-        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis wiadomości i numer telefonu, ale operator oraz aplikacja SMS mogą odczytać współrzędne. Zapisujemy tylko ostatnią otrzymaną pozycję na telefonie A.", 14f)
+        } }
+        heading("Aktualizacje", 18f)
+        updater.bind(root)
+        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Telefon A zapisuje tylko ostatnią otrzymaną pozycję.", 13f)
     }
+
+    private fun renderPending(p: PairStore.Pair, now: Long) {
+        heading(p.name, 18f)
+        text(if (now <= p.expires) "Oczekuje na potwierdzenie SMS z telefonu B" else "Zaproszenie wygasło", 14f)
+        if (now <= p.expires) button(if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") { showingInvite = if (showingInvite == p.id) null else p.id; render() }
+        if (showingInvite == p.id && now <= p.expires) {
+            val code = PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires).encode()
+            try {
+                val bmp = BarcodeEncoder().encodeBitmap(code, BarcodeFormat.QR_CODE, 600, 600)
+                root.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(270)); contentDescription = "Jednorazowy kod QR zaproszenia" })
+                text("Pokaż tylko osobie, którą zapraszasz. Ważność: do ${DateFormat.getTimeInstance().format(Date(p.expires * 1000))}.", 14f)
+            } catch (_: Exception) { text("Nie udało się wygenerować kodu QR.") }
+        }
+        button("Anuluj zaproszenie") { store.remove(p.id); showingInvite = null; render() }
+    }
+
     private fun newInvite() {
         if (!Platform.smsReady(this)) { toast("Najpierw nadaj uprawnienia SMS."); return }
         val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),0) }
@@ -141,16 +227,27 @@ class MainActivity : Activity() {
         toast(if (Platform.send(this, p.number, -1, ack.encode())) "Potwierdzenie przekazane do wysłania SMS. Sprawdź telefon A." else "Nie udało się wysłać potwierdzenia. Spróbuj ponownie.")
     }
     private fun renderViewer(p: PairStore.Pair, now: Long) {
-        text("${p.name}\n${p.number}\n${p.event}", 17f)
-        if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź — odśwież po chwili" else "Brak odpowiedzi — ponów zapytanie")
+        heading(p.name, 19f)
+        text(p.number, 14f)
         val fix = PairProtocol.fix(p.result)
         if (fix != null) {
             val age = (now - p.resultTime).coerceAtLeast(0) + fix.age
-            text("Ostatnia pozycja: ${fix.latitude}, ${fix.longitude}\nWiek: ${age}s | Dokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"} | Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}")
-            button("Otwórz na mapie") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}"))) }
+            val ageText = when { age < 60 -> "${age}s temu"; age < 3600 -> "${age / 60} min temu"; age < 86400 -> "${age / 3600} godz. temu"; else -> "${age / 86400} dni temu" }
+            text("Ostatnia pozycja: $ageText · Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}", 14f)
+        } else text("Brak zapisanej pozycji", 14f)
+        if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź SMS" else "Brak odpowiedzi — ponów zapytanie", 14f)
+        button("Zlokalizuj") { requestFix(p.id) }
+        if (fix != null) button("Pokaż na mapie") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}"))) }
+        val expanded = p.id in expandedPhones
+        button(if (expanded) "Ukryj szczegóły" else "Szczegóły telefonu") {
+            if (expanded) expandedPhones.remove(p.id) else expandedPhones.add(p.id)
+            render()
         }
-        button("Zlokalizuj przez SMS") { requestFix(p.id) }
-        button("Usuń powiązanie") { confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Telefon B otrzyma podpisane powiadomienie SMS o zakończeniu pary.", "Usuń") { revoke(p) } }
+        if (expanded) {
+            text(p.event, 14f)
+            if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
+            button("Usuń powiązanie") { confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Telefon B otrzyma podpisane powiadomienie SMS o zakończeniu pary.", "Usuń") { revoke(p) } }
+        }
     }
     private fun requestFix(id: String) {
         val p = store.get(id)?.takeIf { it.role == "VIEW" } ?: return
