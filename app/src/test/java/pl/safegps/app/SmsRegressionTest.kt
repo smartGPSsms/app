@@ -122,4 +122,53 @@ class SmsRegressionTest {
         assertEquals(listOf(bad), report.problems)
         for (part in listOf("SMS", "GPS", "pomiar", "proces", "zdarzenie", "PROBLEMY")) assertTrue(report.asText().contains(part))
     }
+
+    // Synthetic 3GPP SMS-DELIVER. No live SMS, SIM or personal data.
+    private fun deliverPdu(body: String): ByteArray {
+        require(body.length <= 160)
+        require(body.all { it in ' '..'z' && it !in listOf('@', '$', '[', ']', '\\', '^', '`', '_') })
+        val packed = ByteArray((body.length * 7 + 7) / 8)
+        body.forEachIndexed { index, char ->
+            val bit = index * 7
+            val offset = bit / 8
+            val shift = bit % 8
+            packed[offset] = (packed[offset].toInt() or (char.code shl shift)).toByte()
+            if (shift > 1) packed[offset + 1] = (packed[offset + 1].toInt() or (char.code ushr (8 - shift))).toByte()
+        }
+        // SMSC length, SMS-DELIVER, originating address +48500100200, PID, DCS,
+        // service centre timestamp and user data length (septets).
+        val prefix = byteArrayOf(0, 0, 11, 0x91.toByte(), 0x84.toByte(), 0x05, 0x10,
+            0x00, 0x02, 0xf0.toByte(), 0, 0, 0x62, 0x21, 0x31, 0x61, 0x00, 0x00, 0x00,
+            body.length.toByte())
+        return prefix + packed
+    }
+
+    private fun incoming(body: String): android.content.Intent =
+        android.content.Intent(android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+            .putExtra("format", "3gpp").putExtra("pdus", arrayOf(deliverPdu(body)))
+
+    @Test fun receiverProcessesRealTextPduAndStoresHistoryWithoutSendPermission() {
+        val app = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECEIVE_SMS)
+        org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.SEND_SMS)
+        val message = packet("LOH").encode()
+        val intent = incoming(message)
+        val decoded = android.provider.Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        assertEquals(p.number, decoded.single().originatingAddress)
+        assertEquals(message, decoded.single().messageBody)
+        SmsReceiver().onReceive(app, intent)
+        assertEquals(payload, store.get(p.id)!!.result)
+        assertEquals(1, store.locations(p.id).size)
+        assertTrue(store.diagnostics().any { it.contains("RX LOH: zapisano wynik") })
+    }
+
+    @Test fun receiverRejectsForgedSmsPduWithoutChangingHistory() {
+        val app = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECEIVE_SMS)
+        val forged = packet("LOH").copy(signature = "0".repeat(32))
+        SmsReceiver().onReceive(app, incoming(forged.encode()))
+        assertEquals(p.outstanding, store.get(p.id)!!.outstanding)
+        assertTrue(store.locations(p.id).isEmpty())
+        assertTrue(store.diagnostics().any { it.contains("nieprawidłowy podpis") })
+    }
 }

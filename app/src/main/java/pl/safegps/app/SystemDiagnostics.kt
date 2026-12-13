@@ -57,6 +57,16 @@ object SystemDiagnostics {
         }
         probe("Odbieranie SMS", no = "brak uprawnienia") { Platform.has(c, Manifest.permission.RECEIVE_SMS) }
         probe("Wysyłanie SMS", no = "brak uprawnienia") { Platform.has(c, Manifest.permission.SEND_SMS) }
+        probe("Rejestracja odbiornika SMS", yes = "aktywny, zarejestrowany w manifeście", no = "odbiornik wyłączony lub niepoprawnie zarejestrowany") {
+            val name = android.content.ComponentName(c, SmsReceiver::class.java)
+            val info = c.packageManager.getReceiverInfo(name, 0)
+            val state = c.packageManager.getComponentEnabledSetting(name)
+            val enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && info.enabled)
+            enabled && info.exported && info.permission == "android.permission.BROADCAST_SMS"
+        }
+        val receiverCount = c.getSharedPreferences("receiver_diagnostics", Context.MODE_PRIVATE).getLong("broadcast_count", 0)
+        add("Wywołania odbiornika SMS", Level.INFO, "$receiverCount od wprowadzenia licznika (bez danych zwykłych wiadomości)")
         probe("Telefonia", no = "brak obsługi telefonii") {
             c.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
         }
@@ -140,6 +150,7 @@ object SystemDiagnostics {
                     ApplicationExitInfo.REASON_SIGNALED -> "zakończenie sygnałem systemowym"
                     ApplicationExitInfo.REASON_EXIT_SELF -> "proces zakończył się sam"
                     ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "zmiana uprawnień"
+                    16 -> "aktualizacja aplikacji"
                     ApplicationExitInfo.REASON_OTHER -> "inna przyczyna"
                     else -> "przyczyna nieokreślona"
                 }
