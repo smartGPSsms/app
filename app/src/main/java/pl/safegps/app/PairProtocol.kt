@@ -21,7 +21,7 @@ object PairProtocol {
     fun allows(role: String, kind: String): Boolean = when (role) {
         "PENDING" -> kind == "ACK"
         "VIEW" -> kind in setOf("LOC", "LOH", "ERR", "STOP")
-        "SHARE" -> kind in setOf("GPS", "STOP", "OK")
+        "SHARE" -> kind in setOf("GPS", "STOP")
         else -> false
     }
     fun now() = System.currentTimeMillis() / 1000
@@ -77,7 +77,7 @@ object PairProtocol {
         if (s.length > 350) return null
         val a = s.trim().split(' '); if (a.size != 7 || a[0] != "SG2") return null
         val t = a[4].toLongOrNull() ?: return null
-        if (a[1] !in setOf("ACK", "GPS", "LOC", "ERR", "STOP", "OK", "LOH") || !hex(a[2], 24) || !hex(a[3], 24) || !hex(a[6], 32) || t !in (now - MESSAGE_TTL)..(now + 60)) return null
+        if (a[1] !in setOf("ACK", "GPS", "LOC", "LOH", "ERR", "STOP") || !hex(a[2], 24) || !hex(a[3], 24) || !hex(a[6], 32) || t !in (now - MESSAGE_TTL)..(now + 60)) return null
         if (a[1] in setOf("LOC", "LOH") && fix(a[5]) == null) return null
         if (a[1] == "ACK" && a[5] != "-" && ackModel(a[5]) == null) return null
         if (a[1] !in setOf("LOC", "LOH", "ERR", "ACK") && a[5] != "-") return null

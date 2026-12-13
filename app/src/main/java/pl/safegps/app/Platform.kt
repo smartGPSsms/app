@@ -42,28 +42,16 @@ object Platform {
     }
     fun battery(c: Context) = c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).let { if (it in 0..100) "$it%" else "?" }
     @Suppress("DEPRECATION")
-    fun send(c: Context, to: String, sub: Int, message: String, channel: SmsChannel = SmsChannel.NORMAL): Boolean {
+    fun send(c: Context, to: String, sub: Int, message: String): Boolean {
         if (!has(c, Manifest.permission.SEND_SMS) || !PairProtocol.validNumber(to)) return false
         return try {
             val manager = if (SubscriptionManager.isValidSubscriptionId(sub)) {
                 if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java).createForSubscriptionId(sub) else SmsManager.getSmsManagerForSubscriptionId(sub)
             } else SmsManager.getDefault()
-            val kind = message.split(' ', limit = 3).getOrNull(1)?.takeIf { it in setOf("ACK", "GPS", "LOC", "LOH", "ERR", "STOP", "OK") } ?: "SMS"
-            val tx = SmsSendResultReceiver.newId()
-            fun callback(part: Int, total: Int, delivery: Boolean) = SmsSendResultReceiver.callback(c, tx, kind, part, total, delivery)
-            if (channel == SmsChannel.DATA) {
-                val packet = PairProtocol.parse(message, PairProtocol.now()) ?: return false
-                val bytes = DataSmsCodec.encode(packet) ?: return false
-                manager.sendDataMessage(to, null, DataSmsCodec.PORT.toShort(), bytes, callback(1, 1, false), callback(1, 1, true))
-                return true
-            }
             val parts = manager.divideMessage(message)
-            PairStore(c).diagnostic("TX $kind #$tx: części=${parts.size}; SIM=${if (SubscriptionManager.isValidSubscriptionId(sub)) sub.toString() else "domyślna"}")
-            if (parts.size == 1) manager.sendTextMessage(to, null, parts[0], callback(1, 1, false), callback(1, 1, true))
-            else manager.sendMultipartTextMessage(to, null, parts,
-                ArrayList(parts.indices.map { callback(it + 1, parts.size, false) }),
-                ArrayList(parts.indices.map { callback(it + 1, parts.size, true) }))
+            if (parts.size == 1) manager.sendTextMessage(to, null, parts[0], null, null)
+            else manager.sendMultipartTextMessage(to, null, parts, null, null)
             true // accepted by API, NOT carrier delivery confirmation
-        } catch (e: Exception) { PairStore(c).diagnostic("TX: wyjątek API ${e.javaClass.simpleName}"); false }
+        } catch (_: Exception) { false }
     }
 }

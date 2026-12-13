@@ -32,17 +32,16 @@ class LocationJob : JobService() {
         val id = p.extras.getString("id") ?: return null
         val c = PairStore(this).get(id) ?: return null
         val elapsed = PairProtocol.now() - p.extras.getLong("requested")
-        val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
-        return c.takeIf { it.role == "SHARE" && it.number == p.extras.getString("from") && elapsed in 0..180 && Platform.smsReady(this) && PairStore(this).smsMode.allows(channel) }
+        return c.takeIf { it.role == "SHARE" && it.number == p.extras.getString("from") && elapsed in 0..180 && Platform.smsReady(this) }
     }
     override fun onStartJob(params: JobParameters): Boolean {
-        val p = pair(params) ?: return false
-        if (!Platform.noticeReady(this)) return false
+        val p = pair(params) ?: run { PairStore(this).diagnostic("GPS: zadanie nieaktualne lub brak uprawnień"); return false }
+        if (!Platform.noticeReady(this)) { PairStore(this).diagnostic("GPS: brak wymaganych powiadomień"); return false }
         if (!Platform.locationReady(this) || !Platform.locationOn(this)) {
-            PairStore(this).diagnostic("GPS: brak wymaganej lokalizacji lub uprawnienia")
             reply(params, "ERR", "UNAVAILABLE"); return false
         }
         if (!Platform.notice(this, true, "${p.name} (${p.number}) prosi o położenie" + if (p.allowHistory) " · zgoda na historię" else "")) return false
+        PairStore(this).diagnostic("GPS: rozpoczęto pomiar")
         running = params; best = null; busy = true
         lm = getSystemService(LocationManager::class.java)
         var registered = false
@@ -64,10 +63,13 @@ class LocationJob : JobService() {
         val c = pair(p) ?: return false
         val nonce = p.extras.getString("nonce") ?: return false
         val responseKind = if (kind == "LOC" && c.allowHistory) "LOH" else kind
-        PairStore(this).diagnostic("GPS: wynik $responseKind" + if (kind == "ERR") " · $payload" else "")
         val packet = PairProtocol.packet(responseKind, c.id, nonce, PairProtocol.now(), payload, c.key)
-        val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
-        return SmsTransport.reply(this, c, p.extras.getInt("sub", -1), packet, channel)
+        val ok = Platform.send(this, c.number, p.extras.getInt("sub", -1), packet.encode())
+        val store = PairStore(this)
+        store.diagnostic("TX $responseKind: " + (if (ok) "przekazano do API" else "błąd API") + if (kind == "ERR") " · $payload" else "")
+        store.audit(c, if (ok) "Odpowiedź $responseKind przekazana: zwykły SMS" else "Błąd wysyłania odpowiedzi")
+        store.save(c.copy(event = if (ok) "Odpowiedź przekazana do modemu" else "Błąd wysyłania SMS"))
+        return ok
     }
     private fun finish() {
         val p = running ?: return
@@ -83,7 +85,6 @@ class LocationJob : JobService() {
                 ok = reply(p, "LOC", "$coord,$accuracy,${age(l)/1000},$battery")
             }
         }
-        if (!ok) pair(p)?.let { PairStore(this).audit(it, "Zapytanie zakończone bez wysłania pozycji") }
         if (!Platform.notice(this, false, if (ok) "Zakończono zapytanie (SMS przekazany)" else "Zapytanie zakończone bez wysłania pozycji")) Platform.channel(this).cancel(Platform.NOTICE)
         jobFinished(p, false)
     }

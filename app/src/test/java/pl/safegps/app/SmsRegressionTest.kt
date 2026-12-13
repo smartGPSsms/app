@@ -32,25 +32,25 @@ class SmsRegressionTest {
         val wire = packet("LOH")
         val parsed = PairProtocol.parse(wire.encode(), now)!!
         assertTrue(PairProtocol.verify(parsed, p.key))
-        assertTrue(store.saveResponse(p, parsed, SmsChannel.NORMAL, now))
+        assertTrue(store.saveResponse(p, parsed, now))
         assertEquals(payload, store.get(p.id)!!.result)
         assertEquals(now, store.get(p.id)!!.resultTime)
         assertEquals("", store.get(p.id)!!.outstanding)
         assertEquals(1, store.locations(p.id).size)
         assertEquals(now - 2, store.locations(p.id).single().measured)
-        assertFalse(store.saveResponse(p, parsed, SmsChannel.NORMAL, now))
+        assertFalse(store.saveResponse(p, parsed, now))
         assertEquals(1, store.locations(p.id).size)
     }
 
     @Test fun legacyResponseUpdatesLatestWithoutHistory() {
-        assertTrue(store.saveResponse(p, packet("LOC"), SmsChannel.NORMAL, now))
+        assertTrue(store.saveResponse(p, packet("LOC"), now))
         assertEquals(payload, store.get(p.id)!!.result)
         assertTrue(store.locations(p.id).isEmpty())
     }
 
     @Test fun errorKeepsLastKnownPositionButReportsFailure() {
         store.save(p.copy(result = payload, resultTime = now - 2400))
-        assertTrue(store.saveResponse(p, packet("ERR", "NO_FIX"), SmsChannel.NORMAL, now))
+        assertTrue(store.saveResponse(p, packet("ERR", "NO_FIX"), now))
         val current = store.get(p.id)!!
         assertEquals(now - 2400, current.resultTime)
         assertTrue(current.event.contains("GPS nie ustalił"))
@@ -58,33 +58,32 @@ class SmsRegressionTest {
     }
 
     @Test fun wrongNonceCannotChangeState() {
-        assertFalse(store.saveResponse(p, packet("LOH", nonce = PairProtocol.randomHex(12)), SmsChannel.NORMAL, now))
+        assertFalse(store.saveResponse(p, packet("LOH", nonce = PairProtocol.randomHex(12)), now))
         assertEquals(p.outstanding, store.get(p.id)!!.outstanding)
         assertTrue(store.locations(p.id).isEmpty())
     }
 
-    @Test fun dataCodecRoundTripAndAuthenticatedHistory() {
-        val wire = packet("LOH")
-        val parsed = DataSmsCodec.decode(DataSmsCodec.encode(wire)!!, now)!!
-        assertEquals(wire, parsed)
-        assertTrue(PairProtocol.verify(parsed, p.key))
-        assertTrue(store.saveResponse(p, parsed, SmsChannel.DATA, now))
-        assertEquals(1, store.locations(p.id).size)
+    @Test fun originalTextProtocolAndSignatureRemainCompatible() {
+        val request = packet("GPS", "-")
+        assertEquals(request, PairProtocol.parse(request.encode(), now))
+        assertTrue(PairProtocol.verify(request, p.key))
+        assertFalse(PairProtocol.verify(request.copy(payload = "bad"), p.key))
+        assertNull(PairProtocol.parse(request.encode(), now + 301))
+        assertTrue(PairProtocol.allows("SHARE", "GPS"))
+        assertFalse(PairProtocol.allows("VIEW", "GPS"))
     }
 
-    @Test fun fallbackOnlyForCurrentAutoRequestAndOnce() {
-        val armed = p.copy(autoFallbackFor = p.outstanding)
-        assertFalse(SmsFallback.due(armed, SmsMode.AUTO, p.outstanding, now+89))
-        assertTrue(SmsFallback.due(armed, SmsMode.AUTO, p.outstanding, now+90))
-        assertFalse(SmsFallback.due(armed, SmsMode.DATA, p.outstanding, now+90))
-        assertFalse(SmsFallback.due(armed, SmsMode.NORMAL, p.outstanding, now+90))
-        assertFalse(SmsFallback.due(armed.copy(fallbackSentFor = p.outstanding), SmsMode.AUTO, p.outstanding, now+90))
-        assertFalse(SmsFallback.due(armed.copy(outstanding = ""), SmsMode.AUTO, p.outstanding, now+90))
-        assertFalse(SmsFallback.due(armed, SmsMode.AUTO, p.outstanding, now+301))
+    @Test fun historyRequiresExplicitlyAuthorizedResponse() {
+        val normal = packet("LOC")
+        val history = packet("LOH")
+        assertTrue(PairProtocol.verify(normal, p.key))
+        assertFalse(PairProtocol.verify(normal.copy(kind = "LOH"), p.key))
+        assertTrue(PairProtocol.verify(history, p.key))
+        assertFalse(PairProtocol.allows("SHARE", "LOH"))
     }
 
     @Test fun removePairErasesHistory() {
-        assertTrue(store.saveResponse(p, packet("LOH"), SmsChannel.NORMAL, now))
+        assertTrue(store.saveResponse(p, packet("LOH"), now))
         assertTrue(store.remove(p.id))
         assertTrue(store.locations(p.id).isEmpty())
         assertFalse(store.prefs.contains("locations_${p.id}"))
