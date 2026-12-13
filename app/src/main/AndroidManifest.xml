@@ -27,6 +27,7 @@
                 <data android:scheme="safegps" android:host="pair" android:path="/open" />
             </intent-filter>
         </activity>
+        <activity android:name=".LocationHistoryActivity" android:exported="false" />
         <receiver android:name=".SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED"/></intent-filter>
             <intent-filter>

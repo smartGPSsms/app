@@ -41,7 +41,7 @@ class LocationJob : JobService() {
         if (!Platform.locationReady(this) || !Platform.locationOn(this)) {
             reply(params, "ERR", "UNAVAILABLE"); return false
         }
-        if (!Platform.notice(this, true, "${p.name} (${p.number}) prosi o położenie")) return false
+        if (!Platform.notice(this, true, "${p.name} (${p.number}) prosi o położenie" + if (p.allowHistory) " · zgoda na historię" else "")) return false
         running = params; best = null; busy = true
         lm = getSystemService(LocationManager::class.java)
         var registered = false
@@ -62,7 +62,8 @@ class LocationJob : JobService() {
     private fun reply(p: JobParameters, kind: String, payload: String): Boolean {
         val c = pair(p) ?: return false
         val nonce = p.extras.getString("nonce") ?: return false
-        val packet = PairProtocol.packet(kind, c.id, nonce, PairProtocol.now(), payload, c.key)
+        val responseKind = if (kind == "LOC" && c.allowHistory) "LOH" else kind
+        val packet = PairProtocol.packet(responseKind, c.id, nonce, PairProtocol.now(), payload, c.key)
         val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
         return SmsTransport.reply(this, c, p.extras.getInt("sub", -1), packet, channel)
     }

@@ -7,7 +7,7 @@ fun main() {
     val now = 1800000000L
     val id = P.randomHex(12); val nonce = P.randomHex(12); val key = P.randomHex(32)
     val payloads = listOf("ACK" to "-", "ACK" to P.modelPayload("X".repeat(60)),
-        "GPS" to "-", "LOC" to "-89.123456,179.987654,100000,900,100", "ERR" to "NO_FIX",
+        "GPS" to "-", "LOC" to "-89.123456,179.987654,100000,900,100", "LOH" to "52.123456,21.123456,10,2,70", "ERR" to "NO_FIX",
         "STOP" to "-", "OK" to "-")
     var count = 0
     fun test(ok: Boolean) { check(ok); count++ }
@@ -28,5 +28,7 @@ fun main() {
     test(!SmsMode.DATA.allows(SmsChannel.NORMAL))
     test(!SmsMode.NORMAL.allows(SmsChannel.DATA))
     test(P.allows("SHARE","OK") && !P.allows("PENDING","OK"))
+    test(P.allows("VIEW", "LOH") && !P.allows("SHARE", "LOH"))
+    test(P.parse(P.packet("LOH",id,nonce,now,"bad",key).encode(),now) == null)
     println("$count assertions passed")
 }

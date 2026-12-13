@@ -64,9 +64,8 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
         if (p.role == "VIEW") {
-            if (packet.kind in setOf("LOC", "ERR") && p.outstanding == packet.nonce && now - p.requested in 0..600) {
-                if (store.save(p.copy(outstanding = "", result = if (packet.kind == "LOC") packet.payload else "", resultTime = if (packet.kind == "LOC") packet.time else 0, event = if (packet.kind == "LOC") "Odebrano pozycję" else "Brak pozycji: ${packet.payload}", lastChannel = channel.name)))
-                    SmsTransport.cancelFallback(context, p.id)
+            if (packet.kind in setOf("LOC", "LOH", "ERR") && p.outstanding == packet.nonce && now - p.requested in 0..600) {
+                if (store.saveResponse(p, packet, channel, now)) SmsTransport.cancelFallback(context, p.id)
             }
             return
         }

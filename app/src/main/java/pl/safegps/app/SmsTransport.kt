@@ -118,7 +118,8 @@ object SmsTransport {
             normalRequested[k] = PairProtocol.now()
             return
         }
-        if (cached.packet.kind == "LOC" && (!Platform.locationReady(c) || !Platform.locationOn(c))) return
+        if (cached.packet.kind in setOf("LOC", "LOH") && (!Platform.locationReady(c) || !Platform.locationOn(c))) return
+        if (cached.packet.kind == "LOH" && !p.allowHistory) return
         if (!Platform.notice(c, false, "Ponowienie odpowiedzi dla ${p.name} (${p.number})")) return
         val sent = Platform.send(c, p.number, sub, cached.packet.encode(), SmsChannel.NORMAL)
         store.audit(p, if (sent) "Ponowiono odpowiedź zwykłym SMS (bez ponownej lokalizacji)" else "Nie udało się ponowić odpowiedzi")

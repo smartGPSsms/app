@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         } }
         heading("Aktualizacje", 18f)
         updater.bind(root)
-        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Telefon A zapisuje tylko ostatnią otrzymaną pozycję.", 13f)
+        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Telefon A zapisuje ostatnią pozycję. Historia wymaga osobnej zgody telefonu udostępniającego.", 13f)
     }
 
     private fun renderSharingPhone(p: PairStore.Pair, now: Long) {
@@ -329,6 +329,7 @@ class MainActivity : Activity() {
         iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { overflow ->
             val popup = PopupMenu(this, overflow, android.view.Gravity.END)
             popup.menu.add(0, 3, 0, "Zmień nazwę")
+            popup.menu.add(0, 4, 1, if (p.allowHistory) "Wyłącz zgodę na historię" else "Zezwól na historię lokalizacji")
             if (now <= p.expires) popup.menu.add(0, 1, 1, "Ponów potwierdzenie parowania")
             popup.menu.add(0, 2, 2, "Cofnij dostęp")
             popup.setOnMenuItemClickListener { item ->
@@ -337,6 +338,7 @@ class MainActivity : Activity() {
                 if (current != null) {
                     when (item.itemId) {
                         3 -> renamePhone(current.id)
+                        4 -> changeHistoryConsent(current.id)
                         1 -> sendAck(current)
                         2 -> confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") {
                             store.get(current.id)?.takeIf { it.role == "SHARE" }?.let { revoke(it) }
@@ -348,6 +350,24 @@ class MainActivity : Activity() {
             popup.show()
         }
         root.addView(row)
+        if (p.allowHistory) text("Zgoda na historię lokalizacji: aktywna", 12f)
+    }
+
+    private fun changeHistoryConsent(id: String) {
+        val p = store.get(id)?.takeIf { it.role == "SHARE" } ?: return
+        val enable = !p.allowHistory
+        val message = if (enable)
+            "Czy zezwalasz telefonowi ${p.name} (${p.number}) na lokalny zapis kolejnych odebranych pozycji przez maksymalnie 90 dni (500 odczytów)? Oba telefony muszą mieć nową wersję SafeGPS. Pozycje są pobierane tylko na żądanie, z powiadomieniem. Zgodę możesz wyłączyć w każdej chwili."
+        else "Kolejne odpowiedzi nie będą upoważniały do zapisu historii. Wcześniejsze, dozwolone odczyty mogą pozostać u opiekuna do upływu okresu przechowywania. Cofnięcie całego dostępu usuwa historię po odebraniu STOP."
+        confirm(if (enable) "Zgoda na historię" else "Wyłącz zgodę na historię", message,
+            if (enable) "Zezwalam" else "Wyłącz") {
+            val current = store.get(id)?.takeIf { it.role == "SHARE" } ?: return@confirm
+            if (store.save(current.copy(allowHistory = enable))) {
+                SmsTransport.forget(id)
+                store.audit(current, if (enable) "Udzielono zgody na zapis historii lokalizacji" else "Wyłączono zgodę na zapis historii")
+                render()
+            } else toast("Nie udało się zapisać ustawienia")
+        }
     }
 
     private fun renderPending(p: PairStore.Pair, now: Long) {
@@ -500,7 +520,7 @@ class MainActivity : Activity() {
                     val current = store.get(p.id)?.takeIf { it.role == "VIEW" }
                     if (current != null) when (item.itemId) {
                         1 -> renamePhone(current.id)
-                        2 -> confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Drugi telefon otrzyma podpisane powiadomienie SMS.", "Usuń") {
+                        2 -> confirm("Usuń powiązanie", "Usunąć dostęp, ostatnią pozycję i historię? Drugi telefon otrzyma podpisane powiadomienie SMS.", "Usuń") {
                             store.get(current.id)?.takeIf { it.role == "VIEW" }?.let { revoke(it) }
                         }
                     }
@@ -521,6 +541,9 @@ class MainActivity : Activity() {
             iconButton(row, R.drawable.ic_sg_locate, "Zlokalizuj ${p.name}", true) { requestFix(p.id) }
             if (fix != null) iconButton(row, R.drawable.ic_sg_map, "Pokaż na mapie") {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}")))
+            }
+            iconButton(row, R.drawable.ic_sg_history, "Historia lokalizacji ${p.name}") {
+                startActivity(Intent(this, LocationHistoryActivity::class.java).putExtra("pair_id", p.id))
             }
             iconButton(row, if (expanded) R.drawable.ic_sg_up else R.drawable.ic_sg_down,
                 if (expanded) "Ukryj szczegóły" else "Szczegóły telefonu") {

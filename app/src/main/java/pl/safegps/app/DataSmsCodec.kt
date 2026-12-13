@@ -7,7 +7,7 @@ object DataSmsCodec {
     const val PORT = 49321
     private const val HEADER = 50
     const val MAX_BYTES = 120
-    private val kinds = listOf("ACK", "GPS", "LOC", "ERR", "STOP", "OK")
+    private val kinds = listOf("ACK", "GPS", "LOC", "ERR", "STOP", "OK", "LOH")
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun bytes(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
