@@ -73,7 +73,83 @@ class MainActivity : Activity() {
     override fun onPause() { store.prefs.unregisterOnSharedPreferenceChangeListener(listener); super.onPause() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun text(value: String, size: Float = 16f) = TextView(this).apply { text = value; textSize = size; setPadding(0, dp(7), 0, dp(7)); root.addView(this) }
-    private fun button(label: String, action: () -> Unit) { root.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { action() } }) }
+    private val accent = android.graphics.Color.rgb(23, 107, 89)
+    private fun button(label: String, action: () -> Unit) {
+        root.addView(Button(this).apply {
+            text = label; isAllCaps = false; setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(-2, -2))
+    }
+    private fun iconButton(parent: LinearLayout, icon: Int, label: String, primary: Boolean = false, action: (android.view.View) -> Unit): ImageButton {
+        val b = ImageButton(this).apply {
+            setImageResource(icon)
+            setColorFilter(if (primary) android.graphics.Color.WHITE else accent)
+            contentDescription = label; tooltipText = label
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            val shape = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (primary) accent else android.graphics.Color.rgb(232, 241, 237))
+            }
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x22000000), shape, null)
+            setOnClickListener { action(it) }
+        }
+        parent.addView(b, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(6) })
+        return b
+    }
+    private fun actionRow(content: (LinearLayout) -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        root.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        content(row)
+    }
+    private fun phoneIdentity(row: LinearLayout, name: String, number: String) {
+        row.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_sg_phone); contentDescription = null
+            setColorFilter(accent)
+        }, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) })
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = name; textSize = 18f; setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            if (number.isNotBlank()) addView(TextView(this@MainActivity).apply {
+                text = number; textSize = 13f; setTextColor(0xff52645c.toInt())
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    private fun header() {
+        actionRow { row ->
+            iconButton(row, R.drawable.ic_sg_menu, "Menu") { anchor ->
+                val menu = PopupMenu(this, anchor)
+                menu.menu.add(0, 1, 0, "Ustawienia")
+                menu.menu.add(0, 2, 1, "Aktualizacje")
+                menu.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> openSettings()
+                        2 -> updater.check()
+                    }
+                    true
+                }
+                menu.show()
+            }
+            row.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = "SafeGPS"; textSize = 27f; setTypeface(null, android.graphics.Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply { text = "v${updater.version}"; textSize = 12f })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            iconButton(row, R.drawable.ic_sg_add_phone, "Dodaj telefon", true) { openAddPhone() }
+        }
+    }
+    private fun openSettings() {
+        AlertDialog.Builder(this).setTitle("Ustawienia")
+            .setItems(arrayOf("Numer do parowania")) { _, _ -> manualNumber(false) }
+            .setNegativeButton("Zamknij", null).show()
+    }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     private fun appSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     private fun confirm(title: String, msg: String, label: String, action: () -> Unit) {
@@ -171,18 +247,22 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 35) scroll.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()); v.setPadding(b.left,b.top,b.right,b.bottom); insets
         }
-        heading("SafeGPS", 30f)
-        text("Wersja ${updater.version} · połączenie SMS", 13f)
+        header()
         val now = PairProtocol.now()
         val pairs = store.all()
         val viewers = pairs.filter { it.role == "VIEW" }.sortedBy { it.name.lowercase() }
         val pending = pairs.filter { it.role == "PENDING" }
         val sharers = pairs.filter { it.role == "SHARE" }
-        button("+ Telefon") { openAddPhone() }
-        if (PairProtocol.validNumber(store.ownNumber)) button("Numer do parowania: ${store.ownNumber}") { manualNumber(false) }
-        button("Moje telefony (${viewers.size}) ${if (showPhones) "▾" else "▸"}") { showPhones = !showPhones; render() }
+        actionRow { row ->
+            row.addView(TextView(this).apply {
+                text = "Moje telefony (${viewers.size})"; textSize = 20f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            iconButton(row, if (showPhones) R.drawable.ic_sg_up else R.drawable.ic_sg_down,
+                if (showPhones) "Zwiń telefony" else "Pokaż telefony") { showPhones = !showPhones; render() }
+        }
         if (showPhones) {
-            if (viewers.isEmpty()) card { text("Nie masz jeszcze sparowanych telefonów. Wybierz + Telefon, aby dodać pierwszy.") }
+            if (viewers.isEmpty()) card { text("Nie masz jeszcze sparowanych telefonów. Użyj ikony dodawania telefonu na górze.") }
             for (p in viewers) card { renderViewer(p, now) }
             if (pending.isNotEmpty()) heading("Zaproszenia (${pending.size})", 18f)
             for (p in pending) card { renderPending(p, now) }
@@ -211,35 +291,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.TOP
         }
-        val identity = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), dp(8), dp(4))
-            addView(TextView(this@MainActivity).apply {
-                text = p.name
-                textSize = 18f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = p.number
-                textSize = 14f
-                setPadding(0, dp(4), 0, 0)
-            })
-        }
-        row.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-        val overflow = TextView(this).apply {
-            text = "⋮"
-            textSize = 26f
-            gravity = android.view.Gravity.CENTER
-            contentDescription = "Opcje telefonu ${p.name}, ${p.number}"
-            isClickable = true
-            isFocusable = true
-            val style = android.util.TypedValue()
-            if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, style, true)) {
-                if (style.resourceId != 0) setBackgroundResource(style.resourceId)
-            }
-        }
-        row.addView(overflow, LinearLayout.LayoutParams(dp(48), dp(48)))
-        overflow.setOnClickListener {
+        phoneIdentity(row, p.name, p.number)
+        iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { overflow ->
             val popup = PopupMenu(this, overflow, android.view.Gravity.END)
             popup.menu.add(0, 3, 0, "Zmień nazwę")
             if (now <= p.expires) popup.menu.add(0, 1, 1, "Ponów potwierdzenie parowania")
@@ -266,7 +319,16 @@ class MainActivity : Activity() {
     private fun renderPending(p: PairStore.Pair, now: Long) {
         heading(p.name, 18f)
         text(if (now <= p.expires) "Oczekuje na potwierdzenie SMS z telefonu B" else "Zaproszenie wygasło", 14f)
-        if (now <= p.expires) button(if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") { showingInvite = if (showingInvite == p.id) null else p.id; render() }
+        actionRow { row ->
+            if (now <= p.expires) iconButton(row, R.drawable.ic_sg_qr, if (showingInvite == p.id) "Ukryj kod QR" else "Pokaż kod QR") {
+                showingInvite = if (showingInvite == p.id) null else p.id; render()
+            }
+            iconButton(row, R.drawable.ic_sg_close, "Anuluj zaproszenie") {
+                confirm("Anuluj zaproszenie", "Usunąć to zaproszenie?", "Anuluj zaproszenie") {
+                    store.remove(p.id); showingInvite = null; render()
+                }
+            }
+        }
         if (showingInvite == p.id && now <= p.expires) {
             val code = PairProtocol.inviteUrl(PairProtocol.Invite(p.id, p.key, p.ownNumber, p.expires, p.modelAck))
             try {
@@ -275,7 +337,6 @@ class MainActivity : Activity() {
                 text("Skanuj zwykłym aparatem lub w SafeGPS. Jeśli aplikacji nie ma, strona umożliwi instalację. Pokaż tylko zaproszonej osobie. Ważność: do ${DateFormat.getTimeInstance().format(Date(p.expires * 1000))}.", 14f)
             } catch (_: Exception) { text("Nie udało się wygenerować kodu QR.") }
         }
-        button("Anuluj zaproszenie") { store.remove(p.id); showingInvite = null; render() }
     }
 
     private fun normalizeOwnNumber(raw: String): String? {
@@ -389,8 +450,25 @@ class MainActivity : Activity() {
         toast(if (Platform.send(this, p.number, -1, ack.encode())) "Potwierdzenie przekazane do wysłania SMS. Sprawdź telefon A." else "Nie udało się wysłać potwierdzenia. Spróbuj ponownie.")
     }
     private fun renderViewer(p: PairStore.Pair, now: Long) {
-        heading(p.name, 19f)
-        text(p.number, 14f)
+        actionRow { row ->
+            phoneIdentity(row, p.name, p.number)
+            iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { anchor ->
+                val popup = PopupMenu(this, anchor, android.view.Gravity.END)
+                popup.menu.add(0, 1, 0, "Zmień nazwę")
+                popup.menu.add(0, 2, 1, "Usuń powiązanie")
+                popup.setOnMenuItemClickListener { item ->
+                    val current = store.get(p.id)?.takeIf { it.role == "VIEW" }
+                    if (current != null) when (item.itemId) {
+                        1 -> renamePhone(current.id)
+                        2 -> confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Drugi telefon otrzyma podpisane powiadomienie SMS.", "Usuń") {
+                            store.get(current.id)?.takeIf { it.role == "VIEW" }?.let { revoke(it) }
+                        }
+                    }
+                    true
+                }
+                popup.show()
+            }
+        }
         val fix = PairProtocol.fix(p.result)
         if (fix != null) {
             val age = (now - p.resultTime).coerceAtLeast(0) + fix.age
@@ -398,18 +476,21 @@ class MainActivity : Activity() {
             text("Ostatnia pozycja: $ageText · Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}", 14f)
         } else text("Brak zapisanej pozycji", 14f)
         if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź SMS" else "Brak odpowiedzi — ponów zapytanie", 14f)
-        button("Zlokalizuj") { requestFix(p.id) }
-        if (fix != null) button("Pokaż na mapie") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}"))) }
         val expanded = p.id in expandedPhones
-        button(if (expanded) "Ukryj szczegóły" else "Szczegóły telefonu") {
-            if (expanded) expandedPhones.remove(p.id) else expandedPhones.add(p.id)
-            render()
+        actionRow { row ->
+            iconButton(row, R.drawable.ic_sg_locate, "Zlokalizuj ${p.name}", true) { requestFix(p.id) }
+            if (fix != null) iconButton(row, R.drawable.ic_sg_map, "Pokaż na mapie") {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}")))
+            }
+            iconButton(row, if (expanded) R.drawable.ic_sg_up else R.drawable.ic_sg_down,
+                if (expanded) "Ukryj szczegóły" else "Szczegóły telefonu") {
+                if (expanded) expandedPhones.remove(p.id) else expandedPhones.add(p.id)
+                render()
+            }
         }
         if (expanded) {
             text(p.event, 14f)
             if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
-            button("Zmień nazwę telefonu") { renamePhone(p.id) }
-            button("Usuń powiązanie") { confirm("Usuń powiązanie", "Usunąć dostęp i ostatnią pozycję? Telefon B otrzyma podpisane powiadomienie SMS o zakończeniu pary.", "Usuń") { revoke(p) } }
         }
     }
     private fun requestFix(id: String) {

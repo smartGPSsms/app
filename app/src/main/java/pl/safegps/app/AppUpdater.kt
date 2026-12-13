@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Button
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.FileProvider
@@ -32,8 +32,8 @@ class AppUpdater(private val activity: Activity) {
     private var busy = false
     private var status = "Sprawdzanie aktualizacji…"
     private var label: TextView? = null
-    private var checkButton: Button? = null
-    private var installButton: Button? = null
+    private var checkButton: ImageButton? = null
+    private var installButton: ImageButton? = null
     private var pending: File? = null
     private var waitingForPermission = false
     private val dir get() = File(activity.cacheDir, "updates")
@@ -43,15 +43,26 @@ class AppUpdater(private val activity: Activity) {
 
     fun bind(root: LinearLayout) {
         label = TextView(activity).apply { textSize = 16f; root.addView(this) }
-        checkButton = Button(activity).apply { text = "Sprawdź aktualizacje"; isAllCaps = false; setOnClickListener { check() }; root.addView(this) }
-        installButton = Button(activity).apply { isAllCaps = false; setOnClickListener { download() }; root.addView(this) }
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(row, LinearLayout.LayoutParams(-1, -2))
+        fun action(icon: Int, description: String, click: () -> Unit): ImageButton {
+            val size = (48 * activity.resources.displayMetrics.density + .5f).toInt()
+            return ImageButton(activity).apply {
+                setImageResource(icon); contentDescription = description; tooltipText = description
+                setOnClickListener { click() }
+                row.addView(this, LinearLayout.LayoutParams(size, size))
+            }
+        }
+        checkButton = action(R.drawable.ic_sg_refresh, "Sprawdź aktualizacje") { check() }
+        installButton = action(R.drawable.ic_sg_download, "Zainstaluj aktualizację") { download() }
         paint()
     }
     private fun paint() {
         label?.text = status
         checkButton?.isEnabled = !busy && !waitingForPermission
         installButton?.visibility = if (release != null) android.view.View.VISIBLE else android.view.View.GONE
-        installButton?.text = "Zainstaluj aktualizację ${release?.tag.orEmpty()}"
+        installButton?.contentDescription = "Zainstaluj aktualizację ${release?.tag.orEmpty()}"
+        installButton?.tooltipText = installButton?.contentDescription
         installButton?.isEnabled = !busy && !waitingForPermission
     }
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
