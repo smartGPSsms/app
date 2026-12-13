@@ -29,7 +29,12 @@
         </activity>
         <receiver android:name=".SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED"/></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DATA_SMS_RECEIVED" />
+                <data android:scheme="sms" android:host="localhost" android:port="49321" />
+            </intent-filter>
         </receiver>
+        <service android:name=".SmsFallbackJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".LocationJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
     </application>
 </manifest>

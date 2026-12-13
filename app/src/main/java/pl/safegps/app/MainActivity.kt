@@ -125,11 +125,13 @@ class MainActivity : Activity() {
             iconButton(row, R.drawable.ic_sg_menu, "Menu") { anchor ->
                 val menu = PopupMenu(this, anchor)
                 menu.menu.add(0, 1, 0, "Ustawienia")
-                menu.menu.add(0, 2, 1, "Aktualizacje")
+                menu.menu.add(0, 3, 1, "Historia udostępniania")
+                menu.menu.add(0, 2, 2, "Aktualizacje")
                 menu.setOnMenuItemClickListener { item ->
                     when (item.itemId) {
                         1 -> openSettings()
                         2 -> updater.check()
+                        3 -> openHistory()
                     }
                     true
                 }
@@ -147,8 +149,40 @@ class MainActivity : Activity() {
     }
     private fun openSettings() {
         AlertDialog.Builder(this).setTitle("Ustawienia")
-            .setItems(arrayOf("Numer do parowania")) { _, _ -> manualNumber(false) }
-            .setNegativeButton("Zamknij", null).show()
+            .setItems(arrayOf("Kanał SMS: ${store.smsMode.label}", "Numer do parowania")) { _, which ->
+                if (which == 0) openSmsMode() else manualNumber(false)
+            }.setNegativeButton("Zamknij", null).show()
+    }
+    private fun openSmsMode() {
+        val modes = SmsMode.entries
+        val list = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val ids = modes.map { mode ->
+            val id = android.view.View.generateViewId()
+            list.addView(RadioButton(this).apply { this.id = id; text = mode.label; setPadding(0,dp(8),0,dp(8)) })
+            id
+        }
+        list.check(ids[modes.indexOf(store.smsMode)])
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(list)
+            addView(TextView(this@MainActivity).apply {
+                setPadding(dp(24),dp(8),dp(24),dp(12))
+                text = "Ustawienie dotyczy tego telefonu. AUTO próbuje Data SMS i w razie braku odpowiedzi wysyła zwykły SMS. Data SMS może nie pojawiać się w Wiadomościach. Powiadomienia i historia udostępniania pozostają aktywne. SMS-y mogą być płatne."
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Kanał komunikacji").setView(panel)
+            .setNegativeButton("Anuluj", null).setPositiveButton("Zapisz") { _, _ ->
+                val selected = modes[ids.indexOf(list.checkedRadioButtonId).coerceAtLeast(0)]
+                store.smsMode = selected
+                if (selected != SmsMode.AUTO) store.all().forEach { SmsTransport.cancelFallback(this, it.id); SmsTransport.forget(it.id) }
+                render()
+            }.show()
+    }
+    private fun openHistory() {
+        val history = store.activityHistory()
+        AlertDialog.Builder(this).setTitle("Historia udostępniania")
+            .setMessage(if (history.isEmpty()) "Brak zapisanej aktywności." else history.joinToString("\n\n"))
+            .setPositiveButton("Zamknij", null).show()
     }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     private fun appSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -277,7 +311,7 @@ class MainActivity : Activity() {
         renderMissingPermissions(sharers.isNotEmpty() || inviteToAccept != null)
         inviteToAccept?.let { inv -> card {
             heading("Zaproszenie od ${inv.number}")
-            text("Po zaakceptowaniu ten numer będzie mógł poprosić o Twoje położenie bez każdorazowego potwierdzenia. Możesz cofnąć zgodę w każdej chwili. SMS-y pozostają w Wiadomościach, a telefon informuje o pobieraniu pozycji.")
+            text("Po zaakceptowaniu ten numer będzie mógł poprosić o Twoje położenie bez każdorazowego potwierdzenia. Możesz cofnąć zgodę w każdej chwili. Data SMS może nie pojawiać się w Wiadomościach. Telefon zawsze informuje o pobieraniu pozycji, a historia udostępniania jest dostępna w menu SafeGPS.")
             button("Akceptuję udostępnianie") { accept(inv) }
             button("Odrzuć zaproszenie") { inviteToAccept = null; render() }
         } }
@@ -438,16 +472,22 @@ class MainActivity : Activity() {
         if (store.all().size >= 30) { toast("Limit powiązań."); return }
         val p = PairStore.Pair(inv.id, inv.key, "SHARE", inv.number, "Opiekun", expires = inv.expires, event = "Zaakceptowano udostępnianie", modelAck = inv.modelAck)
         if (!store.save(p)) { toast("Błąd zapisu zgody"); return }
+        store.audit(p, "Udzielono zgody na udostępnianie lokalizacji")
         inviteToAccept = null; sendAck(p); render()
     }
     private fun sendAck(p: PairStore.Pair) {
         if (p.role != "SHARE" || PairProtocol.now() > p.expires) { toast("Czas zaproszenia upłynął. W razie braku pary wygeneruj nowe QR."); return }
-        val model = Build.MODEL.orEmpty().ifBlank { "Telefon" }
-        val maker = Build.MANUFACTURER.orEmpty()
-        val label = if (maker.isBlank() || model.startsWith(maker, ignoreCase = true)) model else "$maker $model"
-        val payload = if (p.modelAck) PairProtocol.modelPayload(label) else "-"
-        val ack = PairProtocol.packet("ACK", p.id, PairProtocol.randomHex(12), PairProtocol.now(), payload, p.key)
-        toast(if (Platform.send(this, p.number, -1, ack.encode())) "Potwierdzenie przekazane do wysłania SMS. Sprawdź telefon A." else "Nie udało się wysłać potwierdzenia. Spróbuj ponownie.")
+        val current = store.get(p.id)?.takeIf { it.role == "SHARE" } ?: return
+        if (!Platform.smsReady(this)) { toast("Brak uprawnień SMS"); return }
+        val now = PairProtocol.now()
+        val nonce = PairProtocol.randomHex(12)
+        val packet = PairProtocol.packet("ACK", current.id, nonce, now, SmsTransport.ackPayload(current), current.key)
+        SmsTransport.cancelFallback(this, current.id)
+        val pending = current.copy(outstanding = nonce, requested = now)
+        if (!store.save(pending)) { toast("Błąd zapisu"); return }
+        val event = SmsTransport.sendRequest(this, pending, packet)
+        store.get(current.id)?.let { store.save(it.copy(event = event)) }
+        toast(event)
     }
     private fun renderViewer(p: PairStore.Pair, now: Long) {
         actionRow { row ->
@@ -490,6 +530,7 @@ class MainActivity : Activity() {
         }
         if (expanded) {
             text(p.event, 14f)
+            SmsChannel.read(p.lastChannel)?.let { text("Ostatni odebrany kanał: ${it.label}", 14f) }
             if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
         }
     }
@@ -497,17 +538,25 @@ class MainActivity : Activity() {
         val p = store.get(id)?.takeIf { it.role == "VIEW" } ?: return
         val now = PairProtocol.now()
         if (!Platform.smsReady(this)) { toast("Brak uprawnień SMS"); return }
+        if (p.outstanding.isNotEmpty() && now - p.requested in 0..150) { toast("Trwa zapytanie o położenie."); return }
         if (p.requested != 0L && now - p.requested < 60) { toast("Limit: jedno zapytanie na minutę."); return }
         val nonce = PairProtocol.randomHex(12)
         val packet = PairProtocol.packet("GPS", p.id, nonce, now, "-", p.key)
-        if (!store.save(p.copy(outstanding = nonce, requested = now, event = "Wysłano zapytanie SMS"))) { toast("Błąd zapisu"); return }
-        if (!Platform.send(this, p.number, -1, packet.encode())) { store.save(p.copy(event = "Nie udało się wysłać SMS")); toast("Błąd SMS") }
+        SmsTransport.cancelFallback(this, p.id)
+        val pending = p.copy(outstanding = nonce, requested = now, event = "Wysłano zapytanie SMS")
+        if (!store.save(pending)) { toast("Błąd zapisu"); return }
+        val event = SmsTransport.sendRequest(this, pending, packet)
+        store.get(p.id)?.let { store.save(it.copy(event = event)) }
+        toast(event)
         render()
     }
     private fun revoke(p: PairStore.Pair) {
         if (!store.remove(p.id)) { toast("Błąd zapisu — spróbuj ponownie"); return }
         val packet = PairProtocol.packet("STOP", p.id, PairProtocol.randomHex(12), PairProtocol.now(), "-", p.key)
-        val ok = Platform.send(this, p.number, -1, packet.encode())
+        SmsTransport.cancelFallback(this, p.id)
+        SmsTransport.forget(p.id)
+        if (p.role == "SHARE") store.audit(p, "Cofnięto zgodę na udostępnianie")
+        val ok = SmsTransport.sendStop(this, p, packet)
         toast(if (ok) "Dostęp cofnięty lokalnie; SMS przekazany do wysłania." else "Dostęp cofnięty lokalnie; druga strona może nie otrzymać informacji.")
         render()
     }

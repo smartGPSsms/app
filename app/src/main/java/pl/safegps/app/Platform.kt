@@ -42,12 +42,18 @@ object Platform {
     }
     fun battery(c: Context) = c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).let { if (it in 0..100) "$it%" else "?" }
     @Suppress("DEPRECATION")
-    fun send(c: Context, to: String, sub: Int, message: String): Boolean {
+    fun send(c: Context, to: String, sub: Int, message: String, channel: SmsChannel = SmsChannel.NORMAL): Boolean {
         if (!has(c, Manifest.permission.SEND_SMS) || !PairProtocol.validNumber(to)) return false
         return try {
             val manager = if (SubscriptionManager.isValidSubscriptionId(sub)) {
                 if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java).createForSubscriptionId(sub) else SmsManager.getSmsManagerForSubscriptionId(sub)
             } else SmsManager.getDefault()
+            if (channel == SmsChannel.DATA) {
+                val packet = PairProtocol.parse(message, PairProtocol.now()) ?: return false
+                val bytes = DataSmsCodec.encode(packet) ?: return false
+                manager.sendDataMessage(to, null, DataSmsCodec.PORT.toShort(), bytes, null, null)
+                return true
+            }
             val parts = manager.divideMessage(message)
             if (parts.size == 1) manager.sendTextMessage(to, null, parts[0], null, null)
             else manager.sendMultipartTextMessage(to, null, parts, null, null)

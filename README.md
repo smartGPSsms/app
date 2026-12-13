@@ -72,3 +72,7 @@ Dokumentacja: https://developer.android.com/develop/sensors-and-location/locatio
 - Alternatywnie można zeskanować ten sam QR w aplikacji; obsługiwane są też starsze kody. Zgoda na udostępnianie i wymagane powiadomienia pozostają obowiązkowe.
 - Zaproszenie wygasa po 15 minutach. Nie udostępniaj adresu publicznie. Jeśli wygasło, wygeneruj nowe.
 - Jednorazowo w GitHub Settings → Pages ustaw Deploy from a branch, main, /docs. Nie jest potrzebny Cloudflare ani backend. Wymagana jest wersja APK z obsługą zaproszeń URL.
+
+
+## Kanał SMS i historia
+W menu ☰ → Ustawienia → Kanał SMS dostępne są AUTO (domyślny), tylko Data SMS i tylko zwykły SMS. Ustawienie jest lokalne i obowiązuje obie role. AUTO próbuje Data SMS dla parowania i zapytania o położenie; jeśli brak podpisanego potwierdzenia lub odpowiedzi, system planuje pojedynczy fallback po około 90 s (Android może go opóźnić). Odpowiedź wraca kanałem zapytania. Cofnięcie dostępu w AUTO wysyła zwykły SMS zgodny ze starszymi wersjami, a podpisane cofnięcie jest akceptowane niezależnie od preferencji. Lokalna zgoda jest cofana natychmiast. Data SMS może nie pojawić się w skrzynce. Powiadomienie o lokalizacji jest wymagane, a historia ostatnich 50 zdarzeń udostępniania (bez współrzędnych) jest dostępna w menu. Deduplikacja zachowuje identyfikator zapytania; po ubiciu procesu odpowiedź z pamięci może być niedostępna i konieczne może być nowe jawne zapytanie. Obie strony muszą mieć zgodne ustawienia kanału. Obsługa Data SMS zależy od operatora i telefonu.

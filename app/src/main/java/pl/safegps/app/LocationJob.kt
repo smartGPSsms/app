@@ -32,7 +32,8 @@ class LocationJob : JobService() {
         val id = p.extras.getString("id") ?: return null
         val c = PairStore(this).get(id) ?: return null
         val elapsed = PairProtocol.now() - p.extras.getLong("requested")
-        return c.takeIf { it.role == "SHARE" && it.number == p.extras.getString("from") && elapsed in 0..180 && Platform.smsReady(this) }
+        val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
+        return c.takeIf { it.role == "SHARE" && it.number == p.extras.getString("from") && elapsed in 0..180 && Platform.smsReady(this) && PairStore(this).smsMode.allows(channel) }
     }
     override fun onStartJob(params: JobParameters): Boolean {
         val p = pair(params) ?: return false
@@ -62,9 +63,8 @@ class LocationJob : JobService() {
         val c = pair(p) ?: return false
         val nonce = p.extras.getString("nonce") ?: return false
         val packet = PairProtocol.packet(kind, c.id, nonce, PairProtocol.now(), payload, c.key)
-        val ok = Platform.send(this, c.number, p.extras.getInt("sub", -1), packet.encode())
-        PairStore(this).save(c.copy(event = if (ok) "Odpowiedź przekazana do modemu" else "Błąd wysyłania SMS"))
-        return ok
+        val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
+        return SmsTransport.reply(this, c, p.extras.getInt("sub", -1), packet, channel)
     }
     private fun finish() {
         val p = running ?: return
@@ -80,6 +80,7 @@ class LocationJob : JobService() {
                 ok = reply(p, "LOC", "$coord,$accuracy,${age(l)/1000},$battery")
             }
         }
+        if (!ok) pair(p)?.let { PairStore(this).audit(it, "Zapytanie zakończone bez wysłania pozycji") }
         if (!Platform.notice(this, false, if (ok) "Zakończono zapytanie (SMS przekazany)" else "Zapytanie zakończone bez wysłania pozycji")) Platform.channel(this).cancel(Platform.NOTICE)
         jobFinished(p, false)
     }
