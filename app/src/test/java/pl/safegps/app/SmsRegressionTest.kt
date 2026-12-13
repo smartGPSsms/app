@@ -88,4 +88,22 @@ class SmsRegressionTest {
         assertTrue(store.locations(p.id).isEmpty())
         assertFalse(store.prefs.contains("locations_${p.id}"))
     }
+    @Test fun approximateLocationIsUsableAndNotAnEarlyExit() {
+        val approximate = LocationSelection.Candidate(3_000, 850f)
+        assertTrue(LocationSelection.valid(approximate))
+        assertFalse(LocationSelection.goodEnough(approximate))
+        assertTrue(LocationSelection.prefer(approximate, null))
+        assertTrue(LocationSelection.prefer(approximate, LocationSelection.Candidate(200_000, 5f)))
+        assertTrue(LocationSelection.prefer(LocationSelection.Candidate(1_000, 39f), approximate))
+        assertTrue(LocationSelection.goodEnough(LocationSelection.Candidate(1_000, 39f)))
+        assertFalse(LocationSelection.valid(LocationSelection.Candidate(901_000, 1f)))
+        assertFalse(LocationSelection.goodEnough(LocationSelection.Candidate(1_000, null)))
+    }
+
+    @Test fun approximateResponseIsSavedWithActualAccuracy() {
+        val wire = packet("LOH", "52.123456,21.123456,850,3,70")
+        assertTrue(store.saveResponse(p, wire, now))
+        assertEquals(850, store.locations(p.id).single().fix.accuracy)
+        assertTrue(store.get(p.id)!!.event.contains("przybliżoną"))
+    }
 }

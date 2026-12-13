@@ -95,8 +95,8 @@ class PairStore(context: Context) {
         val next = current.copy(outstanding = "", result = if (fix != null) packet.payload else current.result,
             resultTime = if (fix != null) packet.time else current.resultTime,
             event = when (packet.kind) {
-                "LOH" -> "Odebrano pozycję i zapisano historię"
-                "LOC" -> "Odebrano pozycję (bez zgody na historię w odpowiedzi)"
+                "LOH" -> (if (fix != null && fix.accuracy in 0..40) "Odebrano pozycję" else "Odebrano przybliżoną pozycję") + " i zapisano historię"
+                "LOC" -> (if (fix != null && fix.accuracy in 0..40) "Odebrano pozycję" else "Odebrano przybliżoną pozycję") + " (bez zgody na historię w odpowiedzi)"
                 else -> "Brak nowej pozycji: " + when (packet.payload) { "NO_FIX" -> "GPS nie ustalił położenia"; "UNAVAILABLE" -> "lokalizacja niedostępna na drugim telefonie"; else -> "drugi telefon zajęty" }
             }, lastChannel = "NORMAL")
         val edit = prefs.edit().putString("p_${p.id}", json(next).toString())

@@ -82,3 +82,6 @@ W karcie obserwowanego telefonu ikona zegara otwiera osobny ekran MapLibre/OpenF
 
 ## Diagnostyka SMS
 Menu ☰ → Diagnostyka SMS: do 60 zdarzeń lokalnych bez treści SMS, kluczy, numerów ani współrzędnych. Odpowiedź ERR pozostawia ostatnią pozycję z informacją o błędzie. Zapis historii wymaga podpisanego LOH. Testy celowane SmsRegressionTest obejmują oryginalny protokół tekstowy, podpisy, historię, błędy i duplikaty. Obie strony powinny używać aktualnej wersji; starsza 0.2.9 nie rozpoznaje LOH.
+
+## Wybór pozycji
+Pomiar trwa maksymalnie 35 s podczas aktywnego zadania Androida. Dokładność do 40 m i wiek do 15 s pozwalają zakończyć wcześniej. Inne poprawne pozycje, również przybliżone lub z pamięci do 15 min, są kandydatami na wynik. Świeże pozycje mają pierwszeństwo, a przy świeżych pozycjach decyduje dokładność. Bez wyniku wysyłany jest ERR NO_FIX, jeśli nadal istnieje zgoda i dostępność SMS. Przerwanie zadania przez Androida nie jest obchodzone; zapisujemy diagnostykę, a opiekun może ponowić jawne zapytanie. Nagłe zabicie procesu lub uśpienie systemu nadal może uniemożliwić wykonanie kodu zakończenia i dostarczenie SMS.
