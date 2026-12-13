@@ -308,16 +308,17 @@ class MainActivity : Activity() {
         } else {
             text("Nie udostępniasz nikomu swojej lokalizacji.", 14f)
         }
+        renderConsentMigration(sharers.filter { !it.historyConsentReviewed && !it.allowHistory })
         renderMissingPermissions(sharers.isNotEmpty() || inviteToAccept != null)
         inviteToAccept?.let { inv -> card {
             heading("Zaproszenie od ${inv.number}")
-            text("Po zaakceptowaniu ten numer będzie mógł poprosić o Twoje położenie bez każdorazowego potwierdzenia. Możesz cofnąć zgodę w każdej chwili. Data SMS może nie pojawiać się w Wiadomościach. Telefon zawsze informuje o pobieraniu pozycji, a historia udostępniania jest dostępna w menu SafeGPS.")
+            text("Po zaakceptowaniu ten numer będzie mógł poprosić o Twoje położenie bez każdorazowego potwierdzenia i zapisywać odebrane pozycje lokalnie w historii na mapie (maks. 90 dni i 500 odczytów). Nie jest to śledzenie ciągłe. Telefon informuje o pobieraniu pozycji, a historia udostępniania jest dostępna w menu SafeGPS. Data SMS może nie pojawiać się w Wiadomościach. Dostęp możesz cofnąć w każdej chwili. Oba telefony powinny używać aktualnej wersji SafeGPS.")
             button("Akceptuję udostępnianie") { accept(inv) }
             button("Odrzuć zaproszenie") { inviteToAccept = null; render() }
         } }
         heading("Aktualizacje", 18f)
         updater.bind(root)
-        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Telefon A zapisuje ostatnią pozycję. Historia wymaga osobnej zgody telefonu udostępniającego.", 13f)
+        text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Za zgodą podczas parowania telefon A zapisuje historię odebranych pozycji do 90 dni (500 odczytów).", 13f)
     }
 
     private fun renderSharingPhone(p: PairStore.Pair, now: Long) {
@@ -329,7 +330,6 @@ class MainActivity : Activity() {
         iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { overflow ->
             val popup = PopupMenu(this, overflow, android.view.Gravity.END)
             popup.menu.add(0, 3, 0, "Zmień nazwę")
-            popup.menu.add(0, 4, 1, if (p.allowHistory) "Wyłącz zgodę na historię" else "Zezwól na historię lokalizacji")
             if (now <= p.expires) popup.menu.add(0, 1, 1, "Ponów potwierdzenie parowania")
             popup.menu.add(0, 2, 2, "Cofnij dostęp")
             popup.setOnMenuItemClickListener { item ->
@@ -338,7 +338,6 @@ class MainActivity : Activity() {
                 if (current != null) {
                     when (item.itemId) {
                         3 -> renamePhone(current.id)
-                        4 -> changeHistoryConsent(current.id)
                         1 -> sendAck(current)
                         2 -> confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") {
                             store.get(current.id)?.takeIf { it.role == "SHARE" }?.let { revoke(it) }
@@ -350,24 +349,33 @@ class MainActivity : Activity() {
             popup.show()
         }
         root.addView(row)
-        if (p.allowHistory) text("Zgoda na historię lokalizacji: aktywna", 12f)
     }
 
-    private fun changeHistoryConsent(id: String) {
-        val p = store.get(id)?.takeIf { it.role == "SHARE" } ?: return
-        val enable = !p.allowHistory
-        val message = if (enable)
-            "Czy zezwalasz telefonowi ${p.name} (${p.number}) na lokalny zapis kolejnych odebranych pozycji przez maksymalnie 90 dni (500 odczytów)? Oba telefony muszą mieć nową wersję SafeGPS. Pozycje są pobierane tylko na żądanie, z powiadomieniem. Zgodę możesz wyłączyć w każdej chwili."
-        else "Kolejne odpowiedzi nie będą upoważniały do zapisu historii. Wcześniejsze, dozwolone odczyty mogą pozostać u opiekuna do upływu okresu przechowywania. Cofnięcie całego dostępu usuwa historię po odebraniu STOP."
-        confirm(if (enable) "Zgoda na historię" else "Wyłącz zgodę na historię", message,
-            if (enable) "Zezwalam" else "Wyłącz") {
-            val current = store.get(id)?.takeIf { it.role == "SHARE" } ?: return@confirm
-            if (store.save(current.copy(allowHistory = enable))) {
-                SmsTransport.forget(id)
-                store.audit(current, if (enable) "Udzielono zgody na zapis historii lokalizacji" else "Wyłączono zgodę na zapis historii")
-                render()
-            } else toast("Nie udało się zapisać ustawienia")
+    // Show once per existing relationship until the person makes an explicit choice.
+    // Previously accepted history permissions are kept, and a refusal leaves the old scope intact.
+    private fun renderConsentMigration(unreviewed: List<PairStore.Pair>) {
+        if (unreviewed.isEmpty()) return
+        card {
+            heading("Aktualizacja zakresu udostępniania", 18f)
+            text("SafeGPS obsługuje teraz historię lokalizacji. Potwierdź, czy dotychczasowi opiekunowie mogą zapisywać kolejne odebrane pozycje na mapie (maks. 90 dni i 500 odczytów na telefon). Odczyty nadal są wykonywane na żądanie z powiadomieniem. Bez zgody pozostaje dotychczasowy zakres — tylko ostatnia pozycja.", 14f)
+            for (p in unreviewed) {
+                heading("${p.name} · ${p.number}", 15f)
+                button("Potwierdź nowy zakres") { reviewExistingConsent(p.id, true) }
+                button("Pozostaw dotychczasowy zakres") { reviewExistingConsent(p.id, false) }
+            }
         }
+    }
+
+    private fun reviewExistingConsent(id: String, allow: Boolean) {
+        val p = store.get(id)?.takeIf { it.role == "SHARE" && !it.historyConsentReviewed && !it.allowHistory } ?: return
+        if (!store.save(p.copy(allowHistory = allow, historyConsentReviewed = true))) {
+            toast("Nie udało się zapisać decyzji")
+            return
+        }
+        SmsTransport.forget(id)
+        store.audit(p, if (allow) "Potwierdzono rozszerzony zakres udostępniania z historią lokalizacji"
+            else "Zachowano dotychczasowy zakres udostępniania bez historii")
+        render()
     }
 
     private fun renderPending(p: PairStore.Pair, now: Long) {
@@ -490,9 +498,9 @@ class MainActivity : Activity() {
         if (PairProtocol.parseInvite(inv.encode(), PairProtocol.now()) == null || store.revoked(inv.id) || store.get(inv.id) != null) { inviteToAccept = null; toast("Zaproszenie wygasło lub zostało wykorzystane."); render(); return }
         if (!Platform.smsReady(this) || !Platform.locationReady(this) || !Platform.noticeReady(this)) { toast("Nadaj uprawnienia SMS, dokładnej lokalizacji w tle i powiadomień. Następnie zaakceptuj ponownie."); return }
         if (store.all().size >= 30) { toast("Limit powiązań."); return }
-        val p = PairStore.Pair(inv.id, inv.key, "SHARE", inv.number, "Opiekun", expires = inv.expires, event = "Zaakceptowano udostępnianie", modelAck = inv.modelAck)
+        val p = PairStore.Pair(inv.id, inv.key, "SHARE", inv.number, "Opiekun", expires = inv.expires, event = "Zaakceptowano udostępnianie z historią", modelAck = inv.modelAck, allowHistory = true, historyConsentReviewed = true)
         if (!store.save(p)) { toast("Błąd zapisu zgody"); return }
-        store.audit(p, "Udzielono zgody na udostępnianie lokalizacji")
+        store.audit(p, "Udzielono zgody na udostępnianie lokalizacji wraz z historią")
         inviteToAccept = null; sendAck(p); render()
     }
     private fun sendAck(p: PairStore.Pair) {

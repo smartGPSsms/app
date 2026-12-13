@@ -158,7 +158,7 @@ class LocationHistoryActivity : Activity() {
         summary.text = "${points.size} odczytów w wybranym okresie · maks. 90 dni / 500"
         list.removeAllViews()
         if (points.isEmpty()) {
-            list.addView(label(if (all.isEmpty()) "Brak historii. Na telefonie udostępniającym wybierz ⋮ → Zezwól na historię lokalizacji. Zapisywane będą dopiero kolejne odczyty." else "Brak odczytów w wybranym okresie.",14f))
+            list.addView(label(if (all.isEmpty()) "Brak historii. Zapis rozpoczyna się od kolejnego odczytu po zaakceptowaniu zakresu udostępniania obejmującego historię. Przy istniejącej parze sprawdź, czy na drugim telefonie potwierdzono nowy zakres. Oba telefony muszą mieć aktualną wersję." else "Brak odczytów w wybranym okresie.",14f))
         }
         points.forEachIndexed { index, p ->
             val card = LinearLayout(this).apply {

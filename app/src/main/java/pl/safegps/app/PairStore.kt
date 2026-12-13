@@ -9,7 +9,7 @@ class PairStore(context: Context) {
     val prefs = context.getSharedPreferences("pairs_v2", Context.MODE_PRIVATE)
     data class Pair(val id: String, val key: String, val role: String, val number: String, val name: String,
                     val expires: Long = 0, val lastRequest: Long = 0, val outstanding: String = "", val requested: Long = 0,
-                    val result: String = "", val resultTime: Long = 0, val event: String = "", val ownNumber: String = "", val modelAck: Boolean = false, val lastChannel: String = "", val allowHistory: Boolean = false)
+                    val result: String = "", val resultTime: Long = 0, val event: String = "", val ownNumber: String = "", val modelAck: Boolean = false, val lastChannel: String = "", val allowHistory: Boolean = false, val historyConsentReviewed: Boolean = false)
     var smsMode: SmsMode
         get() = SmsMode.read(prefs.getString("sms_mode", null))
         set(value) { prefs.edit().putString("sms_mode", value.name).apply() }
@@ -43,10 +43,10 @@ class PairStore(context: Context) {
         set(value) { prefs.edit().putString("ownNumber", value).apply() }
     fun get(id: String): Pair? { return try {
         val j = JSONObject(prefs.getString("p_$id", null) ?: return null)
-        Pair(id, j.getString("key"), j.getString("role"), j.getString("number"), j.getString("name"), j.optLong("expires"), j.optLong("lastRequest"), j.optString("outstanding"), j.optLong("requested"), j.optString("result"), j.optLong("resultTime"), j.optString("event"), j.optString("ownNumber"), j.optBoolean("modelAck"), j.optString("lastChannel"), j.optBoolean("allowHistory"))
+        Pair(id, j.getString("key"), j.getString("role"), j.getString("number"), j.getString("name"), j.optLong("expires"), j.optLong("lastRequest"), j.optString("outstanding"), j.optLong("requested"), j.optString("result"), j.optLong("resultTime"), j.optString("event"), j.optString("ownNumber"), j.optBoolean("modelAck"), j.optString("lastChannel"), j.optBoolean("allowHistory"), j.optBoolean("historyConsentReviewed", j.optBoolean("allowHistory")))
     } catch (_: Exception) { null } }
     fun all() = prefs.all.keys.filter { it.startsWith("p_") }.mapNotNull { get(it.removePrefix("p_")) }.sortedBy { it.name }
-    private fun json(p: Pair) = JSONObject().put("key", p.key).put("role", p.role).put("number", p.number).put("name", p.name).put("expires", p.expires).put("lastRequest", p.lastRequest).put("outstanding", p.outstanding).put("requested", p.requested).put("result", p.result).put("resultTime", p.resultTime).put("event", p.event).put("ownNumber", p.ownNumber).put("modelAck", p.modelAck).put("lastChannel", p.lastChannel).put("allowHistory", p.allowHistory)
+    private fun json(p: Pair) = JSONObject().put("key", p.key).put("role", p.role).put("number", p.number).put("name", p.name).put("expires", p.expires).put("lastRequest", p.lastRequest).put("outstanding", p.outstanding).put("requested", p.requested).put("result", p.result).put("resultTime", p.resultTime).put("event", p.event).put("ownNumber", p.ownNumber).put("modelAck", p.modelAck).put("lastChannel", p.lastChannel).put("allowHistory", p.allowHistory).put("historyConsentReviewed", p.historyConsentReviewed)
     fun save(p: Pair): Boolean = prefs.edit().putString("p_${p.id}", json(p).toString()).commit()
     data class HistoryPoint(val nonce: String, val measured: Long, val received: Long, val fix: PairProtocol.Fix)
     companion object {
