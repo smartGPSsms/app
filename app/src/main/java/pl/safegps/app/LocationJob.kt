@@ -60,6 +60,7 @@ class LocationJob : JobService() {
         PairStore(this).diagnostic("GPS: rozpoczęto pomiar")
         running = params; best = null; busy = true
         started = SystemClock.elapsedRealtime(); receivedCandidate = false
+        MeasurementDiagnostics.start(this)
         // Arm timeout before registering providers. No further acquisition after completion.
         handler.postDelayed({ finish("limit 35 s") }, TIMEOUT)
         lm = getSystemService(LocationManager::class.java)
@@ -123,6 +124,7 @@ class LocationJob : JobService() {
             store.diagnostic("GPS: błąd podczas zakończenia pomiaru")
         } finally {
             if (!Platform.notice(this, false, if (ok) "Zakończono zapytanie (SMS przekazany)" else "Zapytanie zakończone bez wysłania pozycji")) Platform.channel(this).cancel(Platform.NOTICE)
+            MeasurementDiagnostics.end(this, if (ok) "RESPONSE_SUBMITTED" else "NO_RESPONSE")
             jobFinished(p, false)
         }
     }
@@ -134,6 +136,7 @@ class LocationJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
         PairStore(this).diagnostic("GPS: Android przerwał zadanie (kod $reason)")
+        MeasurementDiagnostics.end(this, "SYSTEM_STOP")
         // Respect OS/user cancellation; do not start a new measurement or try to keep the job alive.
         // On interruption, no location is released. The viewer can request again.
         stopUpdates()
@@ -143,6 +146,7 @@ class LocationJob : JobService() {
     override fun onDestroy() {
         if (running != null) {
             PairStore(this).diagnostic("GPS: usługa została zakończona przed wynikiem")
+            MeasurementDiagnostics.end(this, "SERVICE_DESTROYED")
             stopUpdates()
             Platform.notice(this, false, "Pomiar lokalizacji przerwany")
         } else stopUpdates()

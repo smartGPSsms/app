@@ -85,3 +85,6 @@ Menu ☰ → Diagnostyka SMS: do 60 zdarzeń lokalnych bez treści SMS, kluczy, 
 
 ## Wybór pozycji
 Pomiar trwa maksymalnie 35 s podczas aktywnego zadania Androida. Dokładność do 40 m i wiek do 15 s pozwalają zakończyć wcześniej. Inne poprawne pozycje, również przybliżone lub z pamięci do 15 min, są kandydatami na wynik. Świeże pozycje mają pierwszeństwo, a przy świeżych pozycjach decyduje dokładność. Bez wyniku wysyłany jest ERR NO_FIX, jeśli nadal istnieje zgoda i dostępność SMS. Przerwanie zadania przez Androida nie jest obchodzone; zapisujemy diagnostykę, a opiekun może ponowić jawne zapytanie. Nagłe zabicie procesu lub uśpienie systemu nadal może uniemożliwić wykonanie kodu zakończenia i dostarczenie SMS.
+
+## Diagnostyka systemu
+Menu ☰ → Diagnostyka systemu: gotowość SMS, lokalizacji, powiadomień, ograniczenia Androida, stan ostatniego pomiaru, do 10 zakończeń procesu (Android 11+) i istniejące logi SMS/GPS. Jeden przycisk kopiuje cały raport. Trwały znacznik pomiaru wykrywa niezamknięty pomiar po restarcie procesu; nie wznawia pomiarów i nie przechowuje pozycji. Odczyt nie zmienia ustawień urządzenia. Brak wykrytych problemów nie gwarantuje dostarczenia SMS ani działania w tle. Raport nie zawiera numerów, kluczy ani współrzędnych.

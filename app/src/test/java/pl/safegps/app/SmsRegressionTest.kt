@@ -106,4 +106,20 @@ class SmsRegressionTest {
         assertEquals(850, store.locations(p.id).single().fix.accuracy)
         assertTrue(store.get(p.id)!!.event.contains("przybliżoną"))
     }
+    @Test fun measurementDiagnosticsDistinguishesActiveAndInterrupted() {
+        val running = MeasurementDiagnostics.Snapshot(1000L, 0L, "RUNNING", true)
+        assertEquals("RUNNING", MeasurementDiagnostics.status(running, true, 2000L))
+        assertEquals("OVERDUE", MeasurementDiagnostics.status(running, true, 62000L))
+        assertEquals("INTERRUPTED", MeasurementDiagnostics.status(running.copy(sameProcess = false), false, 2000L))
+        assertEquals("INTERRUPTED", MeasurementDiagnostics.status(running, false, 2000L))
+        assertEquals("RESPONSE_SUBMITTED", MeasurementDiagnostics.status(running.copy(state = "RESPONSE_SUBMITTED", finished = 2000L), false, 3000L))
+    }
+
+    @Test fun systemReportIncludesProblemsAndAllSections() {
+        val ok = SystemDiagnostics.Check("SMS", SystemDiagnostics.Level.OK, "dostępne")
+        val bad = SystemDiagnostics.Check("GPS", SystemDiagnostics.Level.PROBLEM, "brak uprawnienia")
+        val report = SystemDiagnostics.Report("SafeGPS", listOf(ok, bad), listOf("pomiar"), listOf("proces"), listOf("zdarzenie"))
+        assertEquals(listOf(bad), report.problems)
+        for (part in listOf("SMS", "GPS", "pomiar", "proces", "zdarzenie", "PROBLEMY")) assertTrue(report.asText().contains(part))
+    }
 }

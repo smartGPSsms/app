@@ -127,13 +127,15 @@ class MainActivity : Activity() {
                 menu.menu.add(0, 1, 0, "Ustawienia")
                 menu.menu.add(0, 3, 1, "Historia udostępniania")
                 menu.menu.add(0, 4, 2, "Diagnostyka SMS")
-                menu.menu.add(0, 2, 3, "Aktualizacje")
+                menu.menu.add(0, 5, 3, "Diagnostyka systemu")
+                menu.menu.add(0, 2, 4, "Aktualizacje")
                 menu.setOnMenuItemClickListener { item ->
                     when (item.itemId) {
                         1 -> openSettings()
                         2 -> updater.check()
                         3 -> openHistory()
                         4 -> openDiagnostics()
+                        5 -> openSystemDiagnostics()
                     }
                     true
                 }
@@ -153,6 +155,63 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Ustawienia")
             .setItems(arrayOf("Numer do parowania")) { _, _ -> manualNumber(false) }
             .setNegativeButton("Zamknij", null).show()
+    }
+
+    private fun openSystemDiagnostics() {
+        val report = SystemDiagnostics.collect(this, updater.version)
+        val scroll = ScrollView(this)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        scroll.addView(panel)
+        fun heading(value: String) {
+            panel.addView(TextView(this).apply {
+                text = value; textSize = 17f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(14), 0, dp(6))
+            })
+        }
+        fun line(value: String, color: Int? = null) {
+            panel.addView(TextView(this).apply {
+                text = value; textSize = 14f
+                if (color != null) setTextColor(color)
+                setPadding(0, dp(4), 0, dp(4))
+            })
+        }
+        line(report.header)
+        heading("Gotowość telefonu")
+        for (check in report.checks) {
+            val color = when (check.level) {
+                SystemDiagnostics.Level.OK -> 0xff176b59.toInt()
+                SystemDiagnostics.Level.PROBLEM -> 0xffb3261e.toInt()
+                SystemDiagnostics.Level.WARN -> 0xff8a5700.toInt()
+                SystemDiagnostics.Level.INFO -> null
+            }
+            line("${check.level.symbol} ${check.label}: ${check.detail}", color)
+        }
+        heading("Wykryte problemy i ostrzeżenia")
+        if (report.problems.isEmpty()) line("Nie wykryto problemów w sprawdzanych ustawieniach.")
+        else report.problems.forEach { line("${it.level.symbol} ${it.label}: ${it.detail}") }
+        heading("Ostatni pomiar")
+        report.measurement.forEach { line(it) }
+        heading("Zakończenia procesu przez Androida")
+        report.exits.forEach { line(it) }
+        heading("Ostatnie zdarzenia SMS i GPS")
+        if (report.events.isEmpty()) line("Brak zapisanych zdarzeń.")
+        else report.events.forEach { line(it) }
+        line("Raport nie wykonuje testowej lokalizacji ani nie wysyła SMS. Nie zawiera numerów, kluczy ani współrzędnych.")
+        val dialog = AlertDialog.Builder(this).setTitle("Diagnostyka systemu")
+            .setView(scroll).setNegativeButton("Zamknij", null)
+            .setPositiveButton("Kopiuj do schowka", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("SafeGPS diagnostyka systemu", report.asText()))
+                toast("Skopiowano cały raport")
+            }
+        }
+        dialog.show()
     }
 
     private fun openDiagnostics() {
