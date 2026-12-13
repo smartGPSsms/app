@@ -7,4 +7,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-dependencies { implementation("androidx.core:core:1.13.1"); implementation("com.journeyapps:zxing-android-embedded:4.3.0"); implementation("org.maplibre.gl:android-sdk:11.8.0") }
+dependencies { implementation("androidx.core:core:1.13.1"); implementation("com.journeyapps:zxing-android-embedded:4.3.0"); implementation("org.maplibre.gl:android-sdk:11.8.0"); testImplementation("junit:junit:4.13.2"); testImplementation("org.robolectric:robolectric:4.14.1") }

@@ -29,6 +29,16 @@ class MainActivity : Activity() {
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key?.startsWith("p_") == true) root.post { if (!isFinishing && !isDestroyed) render() } }
     private var inviteToAccept: PairProtocol.Invite? = null
     private var showingInvite: String? = null
+    private val foregroundHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val fallbackTick = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            if (store.smsMode == SmsMode.AUTO) store.all().forEach { p ->
+                if (p.outstanding.isNotBlank()) SmsFallback.run(this@MainActivity, p.id, p.outstanding)
+            }
+            foregroundHandler.postDelayed(this, 5_000L)
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -69,8 +79,8 @@ class MainActivity : Activity() {
         }
         inviteToAccept = inv
     }
-    override fun onResume() { super.onResume(); store.prefs.registerOnSharedPreferenceChangeListener(listener); render(); updater.onResume() }
-    override fun onPause() { store.prefs.unregisterOnSharedPreferenceChangeListener(listener); super.onPause() }
+    override fun onResume() { super.onResume(); store.prefs.registerOnSharedPreferenceChangeListener(listener); render(); updater.onResume(); foregroundHandler.removeCallbacks(fallbackTick); foregroundHandler.post(fallbackTick) }
+    override fun onPause() { foregroundHandler.removeCallbacks(fallbackTick); store.prefs.unregisterOnSharedPreferenceChangeListener(listener); super.onPause() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun text(value: String, size: Float = 16f) = TextView(this).apply { text = value; textSize = size; setPadding(0, dp(7), 0, dp(7)); root.addView(this) }
     private val accent = android.graphics.Color.rgb(23, 107, 89)
@@ -126,12 +136,14 @@ class MainActivity : Activity() {
                 val menu = PopupMenu(this, anchor)
                 menu.menu.add(0, 1, 0, "Ustawienia")
                 menu.menu.add(0, 3, 1, "Historia udostępniania")
-                menu.menu.add(0, 2, 2, "Aktualizacje")
+                menu.menu.add(0, 4, 2, "Diagnostyka SMS")
+                menu.menu.add(0, 2, 3, "Aktualizacje")
                 menu.setOnMenuItemClickListener { item ->
                     when (item.itemId) {
                         1 -> openSettings()
                         2 -> updater.check()
                         3 -> openHistory()
+                        4 -> openDiagnostics()
                     }
                     true
                 }
@@ -174,10 +186,24 @@ class MainActivity : Activity() {
             .setNegativeButton("Anuluj", null).setPositiveButton("Zapisz") { _, _ ->
                 val selected = modes[ids.indexOf(list.checkedRadioButtonId).coerceAtLeast(0)]
                 store.smsMode = selected
-                if (selected != SmsMode.AUTO) store.all().forEach { SmsTransport.cancelFallback(this, it.id); SmsTransport.forget(it.id) }
+                if (selected != SmsMode.AUTO) store.all().forEach { p ->
+                    SmsTransport.cancelFallback(this, p.id); SmsTransport.forget(p.id)
+                    if (p.autoFallbackFor.isNotBlank()) store.save(p.copy(autoFallbackFor = ""))
+                }
                 render()
             }.show()
     }
+    private fun openDiagnostics() {
+        val events = store.diagnostics()
+        val report = "SafeGPS v${updater.version} · ${store.smsMode.label}\n" +
+            if (events.isEmpty()) "Brak zdarzeń diagnostycznych." else events.joinToString("\n")
+        AlertDialog.Builder(this).setTitle("Diagnostyka SMS").setMessage(report)
+            .setNeutralButton("Kopiuj") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("SafeGPS diagnostyka", report))
+            }.setPositiveButton("Zamknij", null).show()
+    }
+
     private fun openHistory() {
         val history = store.activityHistory()
         AlertDialog.Builder(this).setTitle("Historia udostępniania")
@@ -543,7 +569,8 @@ class MainActivity : Activity() {
             val ageText = when { age < 60 -> "${age}s temu"; age < 3600 -> "${age / 60} min temu"; age < 86400 -> "${age / 3600} godz. temu"; else -> "${age / 86400} dni temu" }
             text("Ostatnia pozycja: $ageText · Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}", 14f)
         } else text("Brak zapisanej pozycji", 14f)
-        if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź SMS" else "Brak odpowiedzi — ponów zapytanie", 14f)
+        if (p.event.isNotBlank()) text(p.event, 14f)
+        if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 150) "Oczekiwanie na odpowiedź SMS" else "Możesz ponowić zapytanie — brak odpowiedzi", 14f)
         val expanded = p.id in expandedPhones
         actionRow { row ->
             iconButton(row, R.drawable.ic_sg_locate, "Zlokalizuj ${p.name}", true) { requestFix(p.id) }
@@ -560,7 +587,6 @@ class MainActivity : Activity() {
             }
         }
         if (expanded) {
-            text(p.event, 14f)
             SmsChannel.read(p.lastChannel)?.let { text("Ostatni odebrany kanał: ${it.label}", 14f) }
             if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
         }

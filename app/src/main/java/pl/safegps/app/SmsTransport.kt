@@ -71,14 +71,19 @@ object SmsTransport {
         val label = if (packet.kind == "ACK") "Parowanie" else "Zapytanie"
         if (mode == SmsMode.AUTO) {
             if (!ok) {
+                store.diagnostic("TX $label DATA: API odrzuciło wysyłkę; próba zwykłego SMS")
                 val normal = Platform.send(c, p.number, -1, packet.encode(), SmsChannel.NORMAL)
                 if (packet.kind == "ACK") store.get(p.id)?.let { store.save(it.copy(outstanding = "")) }
                 return if (normal) "$label: zwykły SMS (fallback)" else "Nie udało się przekazać SMS"
             }
+            val current = store.get(p.id)?.takeIf { it.outstanding == packet.nonce }
+            if (current == null || !store.save(current.copy(autoFallbackFor = packet.nonce))) return "$label: Data SMS; nie udało się zapisać stanu fallbacku"
             val scheduled = scheduleFallback(c, p)
+            store.diagnostic("TX $label DATA: przekazano do API; fallback ${if (scheduled) "zaplanowany" else "niezaplanowany przez system"}")
             return if (scheduled) "$label: Data SMS; fallback po braku odpowiedzi"
                 else "$label: Data SMS; system nie zaplanował fallbacku"
         }
+        store.diagnostic("TX $label ${channel.label}: ${if (ok) "przekazano do API" else "błąd API"}")
         return if (ok) "$label: ${channel.label}" else "Nie udało się przekazać SMS"
     }
 
@@ -99,6 +104,7 @@ object SmsTransport {
             sent = Platform.send(c, p.number, sub, packet.encode(), sentVia)
         }
         val event = if (sent) "Odpowiedź ${packet.kind} przekazana: ${sentVia.label}" else "Błąd wysyłania odpowiedzi"
+        store.diagnostic("TX ${packet.kind}: ${sentVia.label}; ${if (sent) "przekazano do API" else "błąd API"}")
         store.audit(p, event)
         store.get(p.id)?.takeIf { it.role == "SHARE" }?.let {
             store.save(it.copy(event = event, lastChannel = if (sent) sentVia.name else it.lastChannel))
@@ -133,18 +139,37 @@ class SmsFallbackJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val id = params.extras.getString("pair") ?: return false
         val nonce = params.extras.getString("nonce") ?: return false
-        val store = PairStore(this)
-        val p = store.get(id)?.takeIf { it.role in setOf("VIEW", "SHARE") && it.outstanding == nonce } ?: return false
-        val now = PairProtocol.now()
-        if (store.smsMode != SmsMode.AUTO || now - p.requested !in 0..PairProtocol.MESSAGE_TTL || !Platform.smsReady(this)) return false
-        if (p.role == "SHARE" && now > p.expires) return false
-        val kind = if (p.role == "VIEW") "GPS" else "ACK"
-        val payload = if (kind == "ACK") SmsTransport.ackPayload(p) else "-"
-        val packet = PairProtocol.packet(kind, p.id, nonce, p.requested, payload, p.key)
-        val ok = Platform.send(this, p.number, -1, packet.encode(), SmsChannel.NORMAL)
-        store.save(p.copy(outstanding = if (kind == "ACK") "" else nonce,
-            event = if (ok) "Brak odpowiedzi Data SMS — wysłano zwykły SMS" else "Nie udało się wysłać awaryjnego SMS"))
+        SmsFallback.run(this, id, nonce)
         return false
     }
     override fun onStopJob(params: JobParameters) = false
+}
+
+/** Both the scheduled job and the foreground timer use this one main-thread,
+ * persisted guard. It never schedules a second location request or changes consent. */
+object SmsFallback {
+    fun due(p: PairStore.Pair, mode: SmsMode, nonce: String, now: Long): Boolean =
+        mode == SmsMode.AUTO && p.role in setOf("VIEW", "SHARE") &&
+            nonce.isNotBlank() && p.outstanding == nonce && p.autoFallbackFor == nonce &&
+            p.fallbackSentFor != nonce && now - p.requested in SmsTransport.FALLBACK_SECONDS..PairProtocol.MESSAGE_TTL &&
+            (p.role != "SHARE" || now <= p.expires)
+
+    fun run(c: Context, id: String, nonce: String) {
+        val store = PairStore(c)
+        val p = store.get(id) ?: return
+        val now = PairProtocol.now()
+        if (!due(p, store.smsMode, nonce, now) || !Platform.smsReady(c)) return
+        // Commit before sending: the UI timer and JobScheduler cannot both send.
+        if (!store.save(p.copy(fallbackSentFor = nonce))) return
+        val kind = if (p.role == "VIEW") "GPS" else "ACK"
+        val payload = if (kind == "ACK") SmsTransport.ackPayload(p) else "-"
+        val packet = PairProtocol.packet(kind, p.id, nonce, p.requested, payload, p.key)
+        val ok = Platform.send(c, p.number, -1, packet.encode(), SmsChannel.NORMAL)
+        store.diagnostic("TX fallback NORMAL: " + if (ok) "przekazano do API" else "błąd API")
+        store.get(id)?.takeIf { it.outstanding == nonce }?.let {
+            store.save(it.copy(outstanding = if (kind == "ACK") "" else nonce,
+                event = if (ok) "Brak odpowiedzi Data SMS — wysłano zwykły SMS" else "Nie udało się wysłać awaryjnego SMS"))
+        }
+        // Do not cancel the running JobService here: its onStartJob returns false.
+    }
 }

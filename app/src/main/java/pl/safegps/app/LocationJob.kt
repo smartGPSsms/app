@@ -39,6 +39,7 @@ class LocationJob : JobService() {
         val p = pair(params) ?: return false
         if (!Platform.noticeReady(this)) return false
         if (!Platform.locationReady(this) || !Platform.locationOn(this)) {
+            PairStore(this).diagnostic("GPS: brak wymaganej lokalizacji lub uprawnienia")
             reply(params, "ERR", "UNAVAILABLE"); return false
         }
         if (!Platform.notice(this, true, "${p.name} (${p.number}) prosi o położenie" + if (p.allowHistory) " · zgoda na historię" else "")) return false
@@ -63,6 +64,7 @@ class LocationJob : JobService() {
         val c = pair(p) ?: return false
         val nonce = p.extras.getString("nonce") ?: return false
         val responseKind = if (kind == "LOC" && c.allowHistory) "LOH" else kind
+        PairStore(this).diagnostic("GPS: wynik $responseKind" + if (kind == "ERR") " · $payload" else "")
         val packet = PairProtocol.packet(responseKind, c.id, nonce, PairProtocol.now(), payload, c.key)
         val channel = SmsChannel.read(p.extras.getString("channel")) ?: SmsChannel.NORMAL
         return SmsTransport.reply(this, c, p.extras.getInt("sub", -1), packet, channel)
