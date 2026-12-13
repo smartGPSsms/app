@@ -190,12 +190,7 @@ class MainActivity : Activity() {
         // Sharing is always visible when active, even if the viewer list is collapsed.
         if (sharers.isNotEmpty()) {
             heading("Udostępniam lokalizację (${sharers.size})")
-            for (p in sharers) card {
-                heading(p.name, 18f)
-                text("${p.number}\nDostęp: aktywny\n${p.event}", 14f)
-                if (now <= p.expires) button("Ponów potwierdzenie parowania") { sendAck(p) }
-                button("Cofnij dostęp") { confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") { revoke(p) } }
-            }
+            for (p in sharers) card { renderSharingPhone(p, now) }
         } else {
             text("Nie udostępniasz nikomu swojej lokalizacji.", 14f)
         }
@@ -209,6 +204,61 @@ class MainActivity : Activity() {
         heading("Aktualizacje", 18f)
         updater.bind(root)
         text("SMS-y nie są szyfrowane end-to-end. SafeGPS sprawdza podpis i numer telefonu; operator i aplikacja SMS mogą odczytać współrzędne. Telefon A zapisuje tylko ostatnią otrzymaną pozycję.", 13f)
+    }
+
+    private fun renderSharingPhone(p: PairStore.Pair, now: Long) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.TOP
+        }
+        val identity = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), dp(8), dp(4))
+            addView(TextView(this@MainActivity).apply {
+                text = p.name
+                textSize = 18f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = p.number
+                textSize = 14f
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        row.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+        val overflow = TextView(this).apply {
+            text = "⋮"
+            textSize = 26f
+            gravity = android.view.Gravity.CENTER
+            contentDescription = "Opcje telefonu ${p.name}, ${p.number}"
+            isClickable = true
+            isFocusable = true
+            val style = android.util.TypedValue()
+            if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, style, true)) {
+                if (style.resourceId != 0) setBackgroundResource(style.resourceId)
+            }
+        }
+        row.addView(overflow, LinearLayout.LayoutParams(dp(48), dp(48)))
+        overflow.setOnClickListener {
+            val popup = PopupMenu(this, overflow, android.view.Gravity.END)
+            if (now <= p.expires) popup.menu.add(0, 1, 0, "Ponów potwierdzenie parowania")
+            popup.menu.add(0, 2, 1, "Cofnij dostęp")
+            popup.setOnMenuItemClickListener { item ->
+                // Re-read the current record so stale menu actions cannot affect a removed pair.
+                val current = store.get(p.id)?.takeIf { it.role == "SHARE" }
+                if (current != null) {
+                    when (item.itemId) {
+                        1 -> sendAck(current)
+                        2 -> confirm("Cofnij udostępnianie", "Dalsze zapytania tego telefonu zostaną odrzucone. Cofnięcie działa lokalnie natychmiast.", "Cofnij") {
+                            store.get(current.id)?.takeIf { it.role == "SHARE" }?.let { revoke(it) }
+                        }
+                    }
+                }
+                true
+            }
+            popup.show()
+        }
+        root.addView(row)
     }
 
     private fun renderPending(p: PairStore.Pair, now: Long) {
