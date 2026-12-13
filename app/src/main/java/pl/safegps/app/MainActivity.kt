@@ -500,49 +500,70 @@ class MainActivity : Activity() {
         toast(if (Platform.send(this, p.number, -1, ack.encode())) "Potwierdzenie przekazane do wysłania SMS. Sprawdź telefon A." else "Nie udało się wysłać potwierdzenia. Spróbuj ponownie.")
     }
     private fun renderViewer(p: PairStore.Pair, now: Long) {
-        actionRow { row ->
-            phoneIdentity(row, p.name, p.number)
-            iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { anchor ->
-                val popup = PopupMenu(this, anchor, android.view.Gravity.END)
-                popup.menu.add(0, 1, 0, "Zmień nazwę")
-                popup.menu.add(0, 2, 1, "Usuń powiązanie")
-                popup.setOnMenuItemClickListener { item ->
-                    val current = store.get(p.id)?.takeIf { it.role == "VIEW" }
-                    if (current != null) when (item.itemId) {
-                        1 -> renamePhone(current.id)
-                        2 -> confirm("Usuń powiązanie", "Usunąć dostęp, ostatnią pozycję i historię? Drugi telefon otrzyma podpisane powiadomienie SMS.", "Usuń") {
-                            store.get(current.id)?.takeIf { it.role == "VIEW" }?.let { revoke(it) }
-                        }
-                    }
-                    true
-                }
-                popup.show()
-            }
-        }
         val fix = PairProtocol.fix(p.result)
-        if (fix != null) {
-            val age = (now - p.resultTime).coerceAtLeast(0) + fix.age
-            val ageText = when { age < 60 -> "${age}s temu"; age < 3600 -> "${age / 60} min temu"; age < 86400 -> "${age / 3600} godz. temu"; else -> "${age / 86400} dni temu" }
-            text("Ostatnia pozycja: $ageText · Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}", 14f)
-        } else text("Brak zapisanej pozycji", 14f)
-        if (p.event.isNotBlank()) text(p.event, 14f)
-        if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź SMS" else "Możesz ponowić zapytanie — brak odpowiedzi", 14f)
         val expanded = p.id in expandedPhones
         actionRow { row ->
-            iconButton(row, R.drawable.ic_sg_locate, "Zlokalizuj ${p.name}", true) { requestFix(p.id) }
-            if (fix != null) iconButton(row, R.drawable.ic_sg_map, "Pokaż na mapie") {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}")))
+            row.addView(TextView(this).apply {
+                text = p.name
+                textSize = 17f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            fun compact(icon: Int, label: String, primary: Boolean = false, action: (android.view.View) -> Unit): ImageButton {
+                return iconButton(row, icon, label, primary, action).apply {
+                    // Preserve 48dp touch targets, reduce spacing between actions.
+                    layoutParams = (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = dp(2) }
+                }
             }
-            iconButton(row, R.drawable.ic_sg_history, "Historia lokalizacji ${p.name}") {
+            compact(R.drawable.ic_sg_locate, "Zlokalizuj ${p.name}", true) { requestFix(p.id) }
+            compact(R.drawable.ic_sg_map, "Pokaż na mapie") {
+                if (fix != null) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${fix.latitude},${fix.longitude}")))
+            }.apply {
+                isEnabled = fix != null
+                alpha = if (fix != null) 1f else 0.4f
+                if (fix == null) contentDescription = "Mapa — brak zapisanej pozycji"
+            }
+            compact(R.drawable.ic_sg_history, "Historia lokalizacji ${p.name}") {
                 startActivity(Intent(this, LocationHistoryActivity::class.java).putExtra("pair_id", p.id))
             }
-            iconButton(row, if (expanded) R.drawable.ic_sg_up else R.drawable.ic_sg_down,
+            compact(if (expanded) R.drawable.ic_sg_up else R.drawable.ic_sg_down,
                 if (expanded) "Ukryj szczegóły" else "Szczegóły telefonu") {
                 if (expanded) expandedPhones.remove(p.id) else expandedPhones.add(p.id)
                 render()
             }
         }
         if (expanded) {
+            actionRow { row ->
+                row.addView(TextView(this).apply {
+                    text = p.number
+                    textSize = 14f
+                    setTextColor(0xff52645c.toInt())
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                iconButton(row, R.drawable.ic_sg_more, "Opcje telefonu ${p.name}") { anchor ->
+                    val popup = PopupMenu(this, anchor, android.view.Gravity.END)
+                    popup.menu.add(0, 1, 0, "Zmień nazwę")
+                    popup.menu.add(0, 2, 1, "Usuń powiązanie")
+                    popup.setOnMenuItemClickListener { item ->
+                        val current = store.get(p.id)?.takeIf { it.role == "VIEW" }
+                        if (current != null) when (item.itemId) {
+                            1 -> renamePhone(current.id)
+                            2 -> confirm("Usuń powiązanie", "Usunąć dostęp, ostatnią pozycję i historię? Drugi telefon otrzyma podpisane powiadomienie SMS.", "Usuń") {
+                                store.get(current.id)?.takeIf { it.role == "VIEW" }?.let { revoke(it) }
+                            }
+                        }
+                        true
+                    }
+                    popup.show()
+                }
+            }
+            if (fix != null) {
+                val age = (now - p.resultTime).coerceAtLeast(0) + fix.age
+                val ageText = when { age < 60 -> "${age}s temu"; age < 3600 -> "${age / 60} min temu"; age < 86400 -> "${age / 3600} godz. temu"; else -> "${age / 86400} dni temu" }
+                text("Ostatnia pozycja: $ageText · Bateria: ${if (fix.battery >= 0) "${fix.battery}%" else "?"}", 14f)
+            } else text("Brak zapisanej pozycji", 14f)
+            if (p.event.isNotBlank()) text(p.event, 14f)
+            if (p.outstanding.isNotEmpty()) text(if (now - p.requested <= 300) "Oczekiwanie na odpowiedź SMS" else "Możesz ponowić zapytanie — brak odpowiedzi", 14f)
             text("Kanał: zwykły SMS", 14f)
             if (fix != null) text("Współrzędne: ${fix.latitude}, ${fix.longitude}\nDokładność: ${if (fix.accuracy >= 0) "${fix.accuracy} m" else "?"}", 14f)
         }
